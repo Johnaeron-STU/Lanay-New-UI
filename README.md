@@ -99,6 +99,8 @@ All responses are JSON. The browser uses the same-origin `api.php?action=...` en
 
 Order creation uses an idempotency key and a database transaction. Menu availability, table existence, valid station transitions, payment totals, stock recipes and cash tender are checked server-side. Recipe quantities are configured under Owner → Inventory. The initial seed has no on-hand inventory or recipe deductions; configure real stock, thresholds and ingredient quantities before relying on automatic deductions or low-stock alerts.
 
+Menu changes are validated before writes and commit atomically; duplicate item names within a category are rejected. Stock waste is recorded with its inventory movement in one transaction. Cashier shift summaries include only that cashier's cash sales and refunds since their previous close.
+
 Customers can request delivery using dishes already in their menu cart and provide a contact name, phone number and address. The request reserves no stock and does not calculate or charge a delivery fee; staff confirms availability, fee and payment arrangements. Catering inquiries collect contact details, event date, guest count and requirements for staff follow-up; they do not confirm a booking or payment. Submitted details are visible only in the Owner station, and public endpoints cannot update request status or access Owner tools.
 
 ## Tests and checks

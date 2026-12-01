@@ -216,9 +216,10 @@ function get_bootstrap(PDO $db, ?array $staff, int $tableId): array
         $shiftStart = $lastShift->fetchColumn();
         $shiftPayments = $db->prepare(
             "SELECT COALESCE(SUM(CASE WHEN kind = 'sale' THEN amount WHEN kind = 'refund' THEN -amount ELSE 0 END),0)
-             FROM payments WHERE method = 'cash' AND created_at > COALESCE(?, '1970-01-01 00:00:00')"
+             FROM payments WHERE method = 'cash' AND staff_id = ?
+               AND created_at > COALESCE(?, '1970-01-01 00:00:00')"
         );
-        $shiftPayments->execute([$shiftStart]);
+        $shiftPayments->execute([$staff['id'], $shiftStart]);
         $shiftCash = (float)$shiftPayments->fetchColumn();
     }
     $weekly = [];
@@ -677,23 +678,24 @@ function handle_request(PDO $db, string $method, string $action, array $data): v
         if (!$id) {
             fail('A valid menu item id is required.');
         }
-        $stmt = $db->prepare('SELECT name FROM menu_items WHERE id = ?');
-        $stmt->execute([$id]);
-        $name = $stmt->fetchColumn();
-        if (!$name) {
-            fail('Menu item not found.', 404);
+        $hasAvailability = array_key_exists('available', $data);
+        $hasPrice = array_key_exists('price', $data);
+        $hasDetails = array_key_exists('name', $data) || array_key_exists('category', $data);
+        if (!$hasAvailability && !$hasPrice && !$hasDetails) {
+            fail('Provide a menu field to update.');
         }
-        if (array_key_exists('available', $data)) {
-            $update = $db->prepare('UPDATE menu_items SET is_available = ? WHERE id = ?');
-            $update->execute([(int)(bool)$data['available'], $id]);
+        $available = null;
+        if ($hasAvailability) {
+            if (!is_bool($data['available']) && !in_array($data['available'], [0, 1, '0', '1'], true)) {
+                fail('Availability must be true or false.');
+            }
+            $available = (int)(bool)$data['available'];
         }
-        if (array_key_exists('price', $data)) {
-            $price = money($data['price'], 'Price');
-            $update = $db->prepare('UPDATE menu_items SET price = ? WHERE id = ?');
-            $update->execute([$price, $id]);
-        }
-        if (array_key_exists('name', $data) || array_key_exists('category', $data)) {
-            $name = valid_text($data['name'] ?? null, 'Item name');
+        $price = $hasPrice ? money($data['price'], 'Price') : null;
+        $newName = null;
+        $categoryId = null;
+        if ($hasDetails) {
+            $newName = valid_text($data['name'] ?? null, 'Item name');
             $category = valid_text($data['category'] ?? null, 'Category', 80);
             $cat = $db->prepare('SELECT id FROM categories WHERE name = ?');
             $cat->execute([$category]);
@@ -701,10 +703,41 @@ function handle_request(PDO $db, string $method, string $action, array $data): v
             if (!$categoryId) {
                 fail('Select a category that exists.');
             }
-            $update = $db->prepare('UPDATE menu_items SET name = ?, category_id = ? WHERE id = ?');
-            $update->execute([$name, $categoryId, $id]);
+            $duplicate = $db->prepare('SELECT 1 FROM menu_items WHERE category_id = ? AND name = ? AND id <> ?');
+            $duplicate->execute([$categoryId, $newName, $id]);
+            if ($duplicate->fetchColumn()) {
+                fail('That menu item already exists in this category.', 409);
+            }
         }
-        record_activity($db, (int)$staff['id'], 'Updated menu item ' . $name);
+        $stmt = $db->prepare('SELECT name FROM menu_items WHERE id = ?');
+        $stmt->execute([$id]);
+        $name = $stmt->fetchColumn();
+        if (!$name) {
+            fail('Menu item not found.', 404);
+        }
+        $db->beginTransaction();
+        try {
+            if ($hasAvailability) {
+                $update = $db->prepare('UPDATE menu_items SET is_available = ? WHERE id = ?');
+                $update->execute([$available, $id]);
+            }
+            if ($hasPrice) {
+                $update = $db->prepare('UPDATE menu_items SET price = ? WHERE id = ?');
+                $update->execute([$price, $id]);
+            }
+            if ($hasDetails) {
+                $update = $db->prepare('UPDATE menu_items SET name = ?, category_id = ? WHERE id = ?');
+                $update->execute([$newName, $categoryId, $id]);
+                $name = $newName;
+            }
+            record_activity($db, (int)$staff['id'], 'Updated menu item ' . $name);
+            $db->commit();
+        } catch (Throwable $error) {
+            if ($db->inTransaction()) {
+                $db->rollBack();
+            }
+            throw $error;
+        }
         respond(['ok' => true]);
     }
 
@@ -726,8 +759,9 @@ function handle_request(PDO $db, string $method, string $action, array $data): v
         }
         $stmt = $db->prepare('INSERT INTO menu_items (category_id, name, price) VALUES (?, ?, ?)');
         $stmt->execute([$categoryId, $name, $price]);
+        $menuId = (int)$db->lastInsertId();
         record_activity($db, (int)$staff['id'], 'Added menu item ' . $name);
-        respond(['id' => (int)$db->lastInsertId()], 201);
+        respond(['id' => $menuId], 201);
     }
 
     if ($action === 'move') {
@@ -920,9 +954,10 @@ function handle_request(PDO $db, string $method, string $action, array $data): v
         $lastClose = $stmt->fetchColumn();
         $stmt = $db->prepare(
             "SELECT COALESCE(SUM(CASE WHEN kind = 'sale' THEN amount WHEN kind = 'refund' THEN -amount ELSE 0 END),0)
-             FROM payments WHERE method = 'cash' AND created_at > COALESCE(?, '1970-01-01 00:00:00')"
+             FROM payments WHERE method = 'cash' AND staff_id = ?
+               AND created_at > COALESCE(?, '1970-01-01 00:00:00')"
         );
-        $stmt->execute([$lastClose]);
+        $stmt->execute([$staff['id'], $lastClose]);
         $expected = round($opening + (float)$stmt->fetchColumn(), 2);
         $difference = round($counted - $expected, 2);
         $stmt = $db->prepare('INSERT INTO shifts (staff_id,opening_float,expected_cash,counted_cash,difference_amount) VALUES (?,?,?,?,?)');
@@ -941,16 +976,32 @@ function handle_request(PDO $db, string $method, string $action, array $data): v
         if (!$stock) {
             fail('Stock item not found.', 404);
         }
-        if ($action === 'waste' && (float)$stock['quantity'] < $amount) {
-            fail('Waste amount exceeds stock on hand.', 409);
-        }
         $change = $action === 'waste' ? -$amount : $amount;
-        $db->prepare('UPDATE stock_items SET quantity = quantity + ? WHERE id = ?')->execute([$change, $stock['id']]);
         $reason = $action === 'waste' ? 'waste' : 'restock';
         $reference = $action === 'waste' ? valid_text($data['reason'] ?? null, 'Waste reason', 120) : null;
-        $stmt = $db->prepare('INSERT INTO stock_movements (stock_item_id,quantity_change,reason,reference,staff_id) VALUES (?,?,?,?,?)');
-        $stmt->execute([$stock['id'], $change, $reason, $reference, $staff['id']]);
-        record_activity($db, (int)$staff['id'], ucfirst($action) . ' stock: ' . $stockName);
+        $db->beginTransaction();
+        try {
+            $update = $action === 'waste'
+                ? $db->prepare('UPDATE stock_items SET quantity = quantity - ? WHERE id = ? AND quantity >= ?')
+                : $db->prepare('UPDATE stock_items SET quantity = quantity + ? WHERE id = ?');
+            if ($action === 'waste') {
+                $update->execute([$amount, $stock['id'], $amount]);
+            } else {
+                $update->execute([$amount, $stock['id']]);
+            }
+            if ($update->rowCount() !== 1) {
+                fail('Waste amount exceeds stock on hand.', 409);
+            }
+            $stmt = $db->prepare('INSERT INTO stock_movements (stock_item_id,quantity_change,reason,reference,staff_id) VALUES (?,?,?,?,?)');
+            $stmt->execute([$stock['id'], $change, $reason, $reference, $staff['id']]);
+            record_activity($db, (int)$staff['id'], ucfirst($action) . ' stock: ' . $stockName);
+            $db->commit();
+        } catch (Throwable $error) {
+            if ($db->inTransaction()) {
+                $db->rollBack();
+            }
+            throw $error;
+        }
         respond(['ok' => true]);
     }
 
@@ -1034,8 +1085,9 @@ function handle_request(PDO $db, string $method, string $action, array $data): v
         }
         $stmt = $db->prepare('INSERT INTO staff (name,email,password_hash,role) VALUES (?,?,?,?)');
         $stmt->execute([$name, $email, password_hash($password, PASSWORD_DEFAULT), $role]);
+        $staffId = (int)$db->lastInsertId();
         record_activity($db, (int)$staff['id'], 'Created staff account ' . $email);
-        respond(['id' => (int)$db->lastInsertId()], 201);
+        respond(['id' => $staffId], 201);
     }
 
     if ($action === 'delivery-status') {
@@ -1067,8 +1119,9 @@ function handle_request(PDO $db, string $method, string $action, array $data): v
         $details = valid_text($data['details'] ?? null, 'Delivery details', 1000);
         $stmt = $db->prepare('INSERT INTO deliveries (name,details) VALUES (?,?)');
         $stmt->execute([$name, $details]);
+        $deliveryId = (int)$db->lastInsertId();
         record_activity($db, (int)$staff['id'], 'Created delivery ' . $name);
-        respond(['id' => (int)$db->lastInsertId()], 201);
+        respond(['id' => $deliveryId], 201);
     }
 
     if ($action === 'catering-create') {
@@ -1077,8 +1130,9 @@ function handle_request(PDO $db, string $method, string $action, array $data): v
         $details = valid_text($data['details'] ?? null, 'Event details', 500);
         $stmt = $db->prepare('INSERT INTO catering (client_name,event_details) VALUES (?,?)');
         $stmt->execute([$client, $details]);
+        $cateringId = (int)$db->lastInsertId();
         record_activity($db, (int)$staff['id'], 'Added catering inquiry for ' . $client);
-        respond(['id' => (int)$db->lastInsertId()], 201);
+        respond(['id' => $cateringId], 201);
     }
 
     fail('Unknown API action.', 404);
