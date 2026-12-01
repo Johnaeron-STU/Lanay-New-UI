@@ -21,7 +21,7 @@ const API = {
       options.body = JSON.stringify(data);
     }
     if (this.csrf && options.method !== 'GET') options.headers['X-CSRF-Token'] = this.csrf;
-    const publicParam = publicPage && ['order', 'call', 'bill', 'feedback'].includes(action) ? '&public=1' : '';
+    const publicParam = publicPage && ['order', 'call', 'bill', 'feedback', 'customer-delivery', 'catering-inquiry'].includes(action) ? '&public=1' : '';
     const response = await fetch(API_ENDPOINT + '?action=' + encodeURIComponent(action) + publicParam, options);
     let result;
     try {
