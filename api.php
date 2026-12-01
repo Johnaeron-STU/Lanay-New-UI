@@ -108,6 +108,50 @@ function valid_catering_fields(array $data): array
     return [$name, $phone, $eventDate, $guests, $requirements];
 }
 
+function valid_catering_items(PDO $db, mixed $items): array
+{
+    if (!is_array($items) || count($items) < 1 || count($items) > 50) {
+        fail('A catering inquiry needs between 1 and 50 menu items.');
+    }
+
+    $normalized = [];
+    $seen = [];
+    $query = $db->prepare('SELECT id, name, is_available FROM menu_items WHERE id = ?');
+    foreach ($items as $item) {
+        if (!is_array($item) || !isset($item['id'], $item['quantity'])) {
+            fail('Each catering item needs a menu item id and quantity.');
+        }
+        $itemId = filter_var($item['id'], FILTER_VALIDATE_INT);
+        $quantity = filter_var($item['quantity'], FILTER_VALIDATE_INT);
+        if (!$itemId || !$quantity || $quantity < 1 || $quantity > 10000 || isset($seen[$itemId])) {
+            fail('Catering item ids must be unique and quantities must be between 1 and 10000.');
+        }
+        $query->execute([$itemId]);
+        $menuItem = $query->fetch();
+        if (!$menuItem || !(int)$menuItem['is_available']) {
+            fail('A selected catering item is sold out or no longer available.', 409);
+        }
+        $seen[$itemId] = true;
+        $normalized[] = [
+            'id' => (int)$itemId,
+            'name' => $menuItem['name'],
+            'quantity' => (int)$quantity,
+        ];
+    }
+
+    return $normalized;
+}
+
+function save_catering_items(PDO $db, int $inquiryId, array $items): void
+{
+    $insert = $db->prepare(
+        'INSERT INTO catering_inquiry_items (catering_inquiry_id,menu_item_id,item_name,quantity) VALUES (?,?,?,?)'
+    );
+    foreach ($items as $item) {
+        $insert->execute([$inquiryId, $item['id'], $item['name'], $item['quantity']]);
+    }
+}
+
 function html_safe_data(mixed $value): mixed
 {
     if (is_string($value)) {
@@ -214,6 +258,16 @@ function get_bootstrap(PDO $db, ?array $staff, int $tableId): array
         'SELECT id, customer_name, phone, event_date, guest_count, requirements, status, created_at, source, follow_up_notes
          FROM catering_inquiries ORDER BY id DESC LIMIT 200'
     )->fetchAll() : [];
+    $cateringInquiryItems = $isOwner ? $db->query(
+        'SELECT catering_inquiry_id, item_name, quantity
+         FROM catering_inquiry_items ORDER BY catering_inquiry_id DESC, id'
+    )->fetchAll() : [];
+    $cateringItemsByInquiry = [];
+    foreach ($cateringInquiryItems as $item) {
+        $cateringItemsByInquiry[(int)$item['catering_inquiry_id']][] = [
+            $item['item_name'], (int)$item['quantity'],
+        ];
+    }
     $feedback = $db->query('SELECT customer_name, rating, comment FROM feedback ORDER BY id DESC')->fetchAll();
     $activity = $db->query(
         'SELECT COALESCE(s.name, \'System\') AS staff_name, a.action, a.created_at
@@ -280,10 +334,11 @@ function get_bootstrap(PDO $db, ?array $staff, int $tableId): array
                 (int)$d['id'], $d['customer_name'], $d['phone'], $d['address'],
                 json_decode($d['items_json'], true) ?: [], $d['status'], $d['created_at'],
             ], $customerDeliveries),
-            'cateringInquiries' => array_map(static fn(array $c): array => [
+            'cateringInquiries' => array_map(fn(array $c): array => [
                 (int)$c['id'], $c['customer_name'], $c['phone'], $c['event_date'],
                 (int)$c['guest_count'], $c['requirements'], $c['status'], $c['created_at'],
                 $c['source'], $c['follow_up_notes'] ?? '',
+                $cateringItemsByInquiry[(int)$c['id']] ?? [],
             ], $cateringInquiries),
             'waste' => array_map(static fn(array $w): array => [date('H:i', strtotime($w['created_at'])), $w['name'], $w['amount'], $w['reference']], $waste),
             'weekly' => $isOwner ? array_map(static fn(array $day): array => [$day['sale_date'], (float)$day['amount']], $weekly) : [],
@@ -497,6 +552,9 @@ function handle_request(PDO $db, string $method, string $action, array $data): v
         if ($staff && !in_array($staff['role'], ['waiter', 'owner'], true)) {
             fail('Your account is not authorized for this action.', 403);
         }
+        if (!$staff && ($data['mode'] ?? null) !== 'dine_in') {
+            fail('Choose Dine in for a table order. Use Delivery to send a delivery request.');
+        }
         $result = insert_order($db, $data, $staff);
         respond($result, $result['duplicate'] ? 200 : 201);
     }
@@ -535,6 +593,9 @@ function handle_request(PDO $db, string $method, string $action, array $data): v
     if ($action === 'customer-delivery') {
         if ($staff && !in_array($staff['role'], ['waiter', 'owner'], true)) {
             fail('Your account is not authorized for this action.', 403);
+        }
+        if (($data['mode'] ?? null) !== 'delivery') {
+            fail('Choose Delivery to submit a delivery request.');
         }
         $name = valid_text($data['name'] ?? null, 'Contact name', 120);
         $phone = valid_phone($data['phone'] ?? null);
@@ -612,20 +673,33 @@ function handle_request(PDO $db, string $method, string $action, array $data): v
         if ($existingId) {
             respond(['id' => (int)$existingId, 'duplicate' => true]);
         }
+        $items = valid_catering_items($db, $data['items'] ?? null);
+        $db->beginTransaction();
         try {
             $stmt = $db->prepare(
                 'INSERT INTO catering_inquiries (request_key,source,customer_name,phone,event_date,guest_count,requirements) VALUES (?,?,?,?,?,?,?)'
             );
             $stmt->execute([$requestKey, 'online', $name, $phone, $eventDate, $guests, $requirements]);
+            $inquiryId = (int)$db->lastInsertId();
+            save_catering_items($db, $inquiryId, $items);
+            $db->commit();
         } catch (PDOException $error) {
+            if ($db->inTransaction()) {
+                $db->rollBack();
+            }
             $existing->execute([$requestKey]);
             $existingId = $existing->fetchColumn();
             if ($existingId) {
                 respond(['id' => (int)$existingId, 'duplicate' => true]);
             }
             throw $error;
+        } catch (Throwable $error) {
+            if ($db->inTransaction()) {
+                $db->rollBack();
+            }
+            throw $error;
         }
-        respond(['id' => (int)$db->lastInsertId(), 'duplicate' => false], 201);
+        respond(['id' => $inquiryId, 'duplicate' => false], 201);
     }
 
     if ($action === 'delivery-request-status') {
@@ -635,8 +709,9 @@ function handle_request(PDO $db, string $method, string $action, array $data): v
         $allowed = [
             'pending' => ['confirmed', 'declined'],
             'confirmed' => ['preparing', 'declined'],
-            'preparing' => ['ready', 'declined'],
-            'ready' => ['completed', 'declined'],
+            'preparing' => ['out_for_delivery', 'declined'],
+            'ready' => ['out_for_delivery', 'declined'],
+            'out_for_delivery' => ['delivered'],
         ];
         $current = $db->prepare('SELECT status FROM customer_delivery_requests WHERE id = ?');
         $current->execute([$id]);
@@ -1157,10 +1232,8 @@ function handle_request(PDO $db, string $method, string $action, array $data): v
     if ($action === 'catering-create') {
         require_role('owner');
         [$name, $phone, $eventDate, $guests, $requirements] = valid_catering_fields($data);
+        $items = valid_catering_items($db, $data['items'] ?? null);
         $requestKey = 'staff-' . bin2hex(random_bytes(16));
-        $stmt = $db->prepare(
-            'INSERT INTO catering_inquiries (request_key,source,customer_name,phone,event_date,guest_count,requirements,follow_up_notes) VALUES (?,?,?,?,?,?,?,?)'
-        );
         $notes = $data['followUpNotes'] ?? '';
         if (!is_string($notes)) {
             fail('Follow-up notes must be text.');
@@ -1170,9 +1243,22 @@ function handle_request(PDO $db, string $method, string $action, array $data): v
         if ($notesLength > 3000) {
             fail('Follow-up notes may not exceed 3000 characters.');
         }
-        $stmt->execute([$requestKey, 'staff', $name, $phone, $eventDate, $guests, $requirements, $notes !== '' ? $notes : null]);
-        $inquiryId = (int)$db->lastInsertId();
-        record_activity($db, (int)$staff['id'], 'Added staff catering inquiry #' . $inquiryId);
+        $db->beginTransaction();
+        try {
+            $stmt = $db->prepare(
+                'INSERT INTO catering_inquiries (request_key,source,customer_name,phone,event_date,guest_count,requirements,follow_up_notes) VALUES (?,?,?,?,?,?,?,?)'
+            );
+            $stmt->execute([$requestKey, 'staff', $name, $phone, $eventDate, $guests, $requirements, $notes !== '' ? $notes : null]);
+            $inquiryId = (int)$db->lastInsertId();
+            save_catering_items($db, $inquiryId, $items);
+            record_activity($db, (int)$staff['id'], 'Added staff catering inquiry #' . $inquiryId);
+            $db->commit();
+        } catch (Throwable $error) {
+            if ($db->inTransaction()) {
+                $db->rollBack();
+            }
+            throw $error;
+        }
         respond(['id' => $inquiryId], 201);
     }
 

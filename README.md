@@ -27,6 +27,8 @@ The initial schema migration is `database/schema.sql`; idempotent menu, category
 
 Existing installations apply `database/migrations/002_unified_catering_queue.sql` through `php setup.php`. This migration adds online/staff source tracking and follow-up notes, maps legacy `pending` inquiries to `new`, and keeps legacy `completed` inquiries available in the unified queue.
 
+Migration `003_catering_menu_items_delivery_status.sql` adds the requested-menu line items for catering quote inquiries and the explicit `out_for_delivery` / `delivered` delivery states. Existing delivery requests marked `completed` become `delivered`; legacy `ready` requests remain actionable for dispatch.
+
 ## Hostinger deployment
 
 These steps use the Hostinger hPanel values for your account; database hostnames, database names, usernames, available terminal access, and document roots vary by account and plan.
@@ -90,20 +92,22 @@ All responses are JSON. The browser uses the same-origin `api.php?action=...` en
 | --- | --- | --- |
 | `GET session`, `POST login`, `POST logout` | Public / signed-in | Staff session lifecycle |
 | `GET bootstrap?table=1` | Public table view / staff session | Menu, table, order and station data |
-| `POST order`, `call`, `bill`, `feedback` | Public table / authorized waiter | Customer ordering and requests |
+| `POST order`, `call`, `bill`, `feedback` | Public table / authorized waiter | Dine-in ordering requires `mode: "dine_in"` and a valid table |
 | `POST status`, `move`, `close-calls` | Role-restricted staff | Order transitions and table operations |
 | `POST menu-update`, `menu-create`, `setting` | Kitchen/owner or owner | Menu and restaurant settings |
 | `POST payment`, `refund`, `void`, `shift-close` | Cashier (refund/void also owner) | Immutable payment records, discounts, change and shift reconciliation |
 | `POST stock-add`, `waste`, `recipe-set` | Owner or kitchen for waste | Stock movements, recipe deductions and low-stock data |
 | `POST staff-create`, `delivery-create`, `delivery-status`, `catering-create`, `catering-inquiry-update` | Owner | Restaurant operations and unified catering inquiry management |
-| `POST customer-delivery`, `catering-inquiry` | Public customer forms | Submit a delivery request from the menu cart or a catering inquiry |
-| `POST delivery-request-status` | Owner | Review and advance customer-submitted delivery requests |
+| `POST customer-delivery`, `catering-inquiry` | Public customer forms | Delivery requires `mode: "delivery"`; catering quote requests include selected menu items and quantities |
+| `POST delivery-request-status` | Owner | Confirm, prepare, dispatch, deliver, or decline customer requests |
 
 Order creation uses an idempotency key and a database transaction. Menu availability, table existence, valid station transitions, payment totals, stock recipes and cash tender are checked server-side. Recipe quantities are configured under Owner → Inventory. The initial seed has no on-hand inventory or recipe deductions; configure real stock, thresholds and ingredient quantities before relying on automatic deductions or low-stock alerts.
 
 Menu changes are validated before writes and commit atomically; duplicate item names within a category are rejected. Stock waste is recorded with its inventory movement in one transaction. Cashier shift summaries include only that cashier's cash sales and refunds since their previous close.
 
-Customers can request delivery using dishes already in their menu cart and provide a contact name, phone number and address. The request reserves no stock and does not calculate or charge a delivery fee; staff confirms availability, fee and payment arrangements. Online catering inquiries and staff-entered leads appear together in Owner → Catering, with contact name/phone, event date, guest count, requirements, source, status, and editable follow-up notes. Statuses are New, Contacted, Quoted, Confirmed, and Declined; legacy Completed inquiries remain visible. Confirmed is staff-entered coordination only and does not trigger a booking or payment. Inquiry details are visible only in the Owner station, and public endpoints cannot update requests or access Owner tools.
+Customer ordering visibly distinguishes Dine in and Delivery. A table QR preselects Dine in, but the customer may switch to Delivery; Dine in requires the active table context from the QR. Delivery sends the menu cart with the customer's contact name, phone number and address to the Owner queue. It reserves no stock and does not calculate or collect a delivery fee/payment. Owner actions advance requests through Confirmed, Preparing, Out for delivery, and Delivered, or Declined; staff coordinate any fee or payment directly.
+
+Catering is a quote application: customers choose menu dishes and quantities, then provide contact details, event date, guest count and requirements. Each submission is a separate inquiry and creates no automatic price, booking or payment. Online quote applications and staff-entered leads appear together in Owner → Catering with the requested menu, source, status and editable follow-up notes. Statuses are New/Pending, Contacted, Quoted, Confirmed and Declined. Inquiry details are visible only in the Owner station, and public endpoints cannot update requests or access Owner tools.
 
 ## Tests and checks
 

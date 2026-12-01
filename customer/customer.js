@@ -16,8 +16,9 @@ const TAB = [
   ['catering', 'Catering', 'party-popper'],
 ];
 const ST = { new: ['Sent', 'warn'], preparing: ['Preparing', 'info'], ready: ['Ready', 'ok'], served: ['Served', 'ok'] };
-let U = { tb: +new URLSearchParams(location.search).get('table') || 0, scr: 'menu', cart: [], cat: 'Must try', q: '', sl: 0, hold: 0, fn: '', ft: '', rate: 0, land: 0 };
-if (!TB.includes(U.tb)) U.tb = 0;
+const requestedTable = +new URLSearchParams(location.search).get('table') || 0;
+let U = { tb: requestedTable, mode: requestedTable ? 'dine_in' : 'delivery', scr: 'menu', cart: [], cat: 'Must try', q: '', sl: 0, hold: 0, fn: '', ft: '', rate: 0, land: 0 };
+U.cateringItems = [];
 if (U.tb) U.land = 1;
 
 const CATI = {
@@ -37,11 +38,15 @@ const CATI = {
 };
 const STI = ['receipt', 'chef-hat', 'concierge-bell', 'utensils'];
 const cn = () => U.cart.reduce((a, x) => a + x[1], 0);
+const selectedCateringItems = () => U.cateringItems || [];
+
+const modeChoice = () =>
+  `<div class="card col rise"><h3>How would you like your order?</h3><div class="row"><button class="btn ${U.mode == 'dine_in' ? '' : 'g'}" data-a="mode" data-v="dine_in">${U.tb ? `Dine in · Table ${U.tb}` : 'Dine in · Scan a table QR'}</button><button class="btn ${U.mode == 'delivery' ? '' : 'g'}" data-a="mode" data-v="delivery">Delivery</button></div>${U.tb ? '' : '<p class="mut">Dine-in ordering needs an active table QR code. You can still browse and request delivery.</p>'}</div>`;
 
 const landing = () =>
-  `<div class="land"><div class="login in"><div class="lg rise"><img class="brand" src="${LOGO}" alt="Lanay Restaurant"><i class="ring"></i><i class="ring r2"></i></div><p class="mut rise">Welcome to</p><div class="script big rise">Lanay Restaurant</div><div class="rise">${chip('Table ' + U.tb, 'tb-chip')}</div><h2 class="rise">Ready to order?</h2><p class="mut rise">Browse the menu, tap what you like, and we will bring it fresh to your table.</p><button class="btn go ping rise" data-a="start">${ico('utensils')} View the menu</button></div></div>`;
+  `<div class="land"><div class="login in"><div class="lg rise"><img class="brand" src="${LOGO}" alt="Lanay Restaurant"><i class="ring"></i><i class="ring r2"></i></div><p class="mut rise">Welcome to</p><div class="script big rise">Lanay Restaurant</div><div class="rise">${chip('Table ' + U.tb, 'tb-chip')}</div><h2 class="rise">Ready to order?</h2><p class="mut rise">Choose Dine in for this table or switch to Delivery.</p>${modeChoice()}<button class="btn go ping rise" data-a="start">${ico('utensils')} View the menu</button></div></div>`;
 
-const mine = () => S.orders.filter((o) => o.tb == U.tb && o.st != 'paid');
+const mine = () => U.mode == 'dine_in' ? S.orders.filter((o) => o.tb == U.tb && o.st != 'paid') : [];
 const qn = (id) => (U.cart.find((x) => x[0] == id) || [0, 0])[1];
 
 const ctl = (m) =>
@@ -86,6 +91,7 @@ const V = {
       q = U.q.trim();
     return (
       slides() +
+      modeChoice() +
       `<div class="mbar rise"><input class="search" type="search" value="${U.q.replace(/"/g, '&quot;')}" placeholder="Search dishes" data-in="q"><div class="row cats">${L(['Must try', ...CATS, 'All'], (c) => `<button class="pill ${!q && U.cat == c ? 'on' : ''}" data-a="cat" data-v="${c}">${ico(CATI[c])} ${c}</button>`)}</div></div>` +
       `<div class="grid stag menu">${find()}</div>` +
       (n ? `<button class="cartbar" data-a="go" data-v="order"><b class="n">${n}</b><span>View my order</span><b>${P(sum(U.cart))}</b></button>` : '')
@@ -98,7 +104,7 @@ const V = {
       return `<div class="card rise" style="text-align:center;padding:48px"><div class="eic">${ico('shopping-basket')}</div><b>Nothing ordered yet</b><p class="mut">Pick your dishes from the menu.</p><button class="btn" data-a="go" data-v="menu">Open the menu</button></div>`;
     return (
       (U.cart.length
-        ? `<div class="card col rise"><h3>Your new order</h3>${L(U.cart, ([i, q]) => `<div class="row sp"><span>${ico(M(i).e)} ${M(i).n}</span><div class="qty"><button data-a="sub" data-v="${i}">−</button><b>${q}</b><button class="p" data-a="add" data-v="${i}">+</button></div></div>`)}<div class="row sp"><b>Total</b><b class="big" style="font-size:22px">${P(sum(U.cart))}</b></div>${U.tb ? `<button class="btn w" data-a="place">${ico('chef-hat')} Send to the kitchen</button>` : ''}<button class="btn g w" data-a="go" data-v="delivery">Request delivery for this cart</button></div>`
+        ? `<div class="card col rise"><h3>Your new order · ${U.mode == 'dine_in' ? `Dine in, Table ${U.tb}` : 'Delivery'}</h3>${L(U.cart, ([i, q]) => `<div class="row sp"><span>${ico(M(i).e)} ${M(i).n}</span><div class="qty"><button data-a="sub" data-v="${i}">−</button><b>${q}</b><button class="p" data-a="add" data-v="${i}">+</button></div></div>`)}<div class="row sp"><b>Total</b><b class="big" style="font-size:22px">${P(sum(U.cart))}</b></div>${U.mode == 'dine_in' && U.tb ? `<button class="btn w" data-a="place">${ico('chef-hat')} Send to the kitchen</button>` : `<button class="btn w" data-a="go" data-v="delivery">Continue delivery request</button>`}</div>`
         : '') +
       L(os, (o) => `<div class="card tint col rise"><div class="row sp"><b>Order #${o.id}</b>${chip(ST[o.st][0], ST[o.st][1])}</div><div class="row">${L(['Sent', 'Preparing', 'Ready', 'Served'], (x, i) => `<div class="step ${i <= k.indexOf(o.st) ? 'on' : ''}"><i>${ico(STI[i])}</i>${x}</div>`)}</div><div class="mut">${o.it.map(([i, q]) => q + '× ' + M(i).n).join(', ')}</div><b>${P(sum(o.it))}</b></div>`) +
       (os.length ? `<div class="row sp rise order-total"><b>Table total</b><b class="big" style="font-size:22px">${P(os.reduce((a, o) => a + sum(o.it), 0))}</b></div>` : '') +
@@ -114,8 +120,10 @@ const V = {
         ? `<div class="col">${L(U.cart, ([id, quantity]) => `<div class="row sp"><span>${quantity}× ${esc(M(id)?.n || 'Menu item')}</span><span>${P((M(id)?.p || 0) * quantity)}</span></div>`)}</div>`
         : `<p class="mut">Your cart is empty.</p><button class="btn g" data-a="go" data-v="menu">Choose dishes</button>`}<label class="mut" for="deliveryName">Contact name</label><input id="deliveryName" maxlength="120" autocomplete="name" required data-in="deliveryName" value="${esc(U.deliveryName)}" placeholder="Your name"><label class="mut" for="deliveryPhone">Phone number</label><input id="deliveryPhone" maxlength="30" autocomplete="tel" inputmode="tel" required data-in="deliveryPhone" value="${esc(U.deliveryPhone)}" placeholder="Phone number"><label class="mut" for="deliveryAddress">Delivery address</label><textarea id="deliveryAddress" maxlength="500" autocomplete="street-address" required data-in="deliveryAddress" placeholder="Street, building, barangay, city">${esc(U.deliveryAddress)}</textarea><button class="btn w" data-a="submitDelivery" ${U.cart.length ? '' : 'disabled'}>Send delivery request</button></div>`,
   catering: () => U.cateringSent
-    ? `<div class="card col rise"><h3>Catering inquiry sent</h3><p class="mut">The restaurant team will contact you to discuss your event. This is an inquiry only; no quote or payment has been made.</p><button class="btn g" data-a="newcatering">Send another inquiry</button></div>`
-    : `<div class="card col rise"><h3>Ask about catering</h3><p class="mut">Share your event details and the restaurant will follow up. Submitting this inquiry does not confirm pricing or availability.</p><label class="mut" for="cateringName">Contact name</label><input id="cateringName" maxlength="120" autocomplete="name" required data-in="cateringName" value="${esc(U.cateringName)}" placeholder="Your name"><label class="mut" for="cateringPhone">Phone number</label><input id="cateringPhone" maxlength="30" autocomplete="tel" inputmode="tel" required data-in="cateringPhone" value="${esc(U.cateringPhone)}" placeholder="Phone number"><label class="mut" for="eventDate">Event date</label><input id="eventDate" type="date" min="${new Date().toISOString().slice(0, 10)}" required data-in="eventDate" value="${esc(U.eventDate)}"><label class="mut" for="guestCount">Estimated guest count</label><input id="guestCount" type="number" min="1" max="10000" step="1" inputmode="numeric" required data-in="guestCount" value="${esc(U.guestCount)}" placeholder="Number of guests"><label class="mut" for="cateringRequirements">Event requirements</label><textarea id="cateringRequirements" maxlength="3000" required data-in="cateringRequirements" placeholder="Tell us about the event, preferred menu, location, and any dietary requirements">${esc(U.cateringRequirements)}</textarea><button class="btn w" data-a="submitCatering">Send catering inquiry</button></div>`,
+    ? `<div class="card col rise"><h3>Catering quote request sent</h3><p class="mut">The restaurant team will contact you about your event and selected menu. No booking, price, or payment has been confirmed.</p><button class="btn g" data-a="newcatering">Submit another event request</button></div>`
+    : `<div class="card col rise"><h3>Request a catering quote</h3><p class="mut">Select menu dishes and quantities, then share your event details. The restaurant will follow up; this does not confirm a booking or payment.</p><h4>Choose menu dishes</h4><div class="row"><select id="cateringMenuItem"><option value="">Select a dish</option>${L(MENU.filter((item) => item.on), (item) => `<option value="${item.id}">${item.n}</option>`)}</select><input id="cateringMenuQuantity" type="number" min="1" max="10000" step="1" value="1" aria-label="Quantity"><button class="btn g" data-a="cateringAddItem">Add dish</button></div>${selectedCateringItems().length
+        ? `<div class="col">${L(selectedCateringItems(), ([id, quantity]) => `<div class="row sp"><span>${quantity}× ${M(id)?.n || 'Menu item'}</span><div class="row"><button class="btn g" data-a="cateringSubItem" data-v="${id}" aria-label="Decrease quantity">−</button><button class="btn g" data-a="cateringAddOne" data-v="${id}" aria-label="Increase quantity">+</button><button class="btn g" data-a="cateringRemoveItem" data-v="${id}">Remove</button></div></div>`)}</div>`
+        : '<p class="mut">Add at least one dish to request a catering quote.</p>'}<label class="mut" for="cateringName">Contact name</label><input id="cateringName" maxlength="120" autocomplete="name" required data-in="cateringName" value="${esc(U.cateringName)}" placeholder="Your name"><label class="mut" for="cateringPhone">Phone number</label><input id="cateringPhone" maxlength="30" autocomplete="tel" inputmode="tel" required data-in="cateringPhone" value="${esc(U.cateringPhone)}" placeholder="Phone number"><label class="mut" for="eventDate">Event date</label><input id="eventDate" type="date" min="${new Date().toISOString().slice(0, 10)}" required data-in="eventDate" value="${esc(U.eventDate)}"><label class="mut" for="guestCount">Estimated guest count</label><input id="guestCount" type="number" min="1" max="10000" step="1" inputmode="numeric" required data-in="guestCount" value="${esc(U.guestCount)}" placeholder="Number of guests"><label class="mut" for="cateringRequirements">Event requirements</label><textarea id="cateringRequirements" maxlength="3000" required data-in="cateringRequirements" placeholder="Tell us about location, timing, and dietary requirements">${esc(U.cateringRequirements)}</textarea><button class="btn w" data-a="submitCatering" ${selectedCateringItems().length ? '' : 'disabled'}>Send quote request</button></div>`,
 };
 
 const draw = (anim) => {
@@ -128,7 +136,7 @@ const draw = (anim) => {
     ? box('<h2 class="rise">Ordering from your phone is off</h2><p class="mut rise">Please call a waiter and we will take your order.</p>')
     : U.land
         ? landing()
-    : `<div class="shell cust"><header class="top"><img class="logo-s" src="${LOGO}" alt=""><h1>${TAB.find((t) => t[0] == U.scr)[1]}</h1>${U.tb ? chip('Table ' + U.tb, 'tb-chip') : chip('Order online')}</header><div class="page ${anim ? 'in' : ''}">${V[U.scr]()}</div><nav class="tabs">${L(TAB.filter(([key]) => U.tb || key != 'help'), ([k, l, i]) => `<button class="nav ${k == U.scr ? 'on' : ''}" data-a="go" data-v="${k}"><b>${ico(i)}${k == 'order' && cn() ? `<em class="bdg">${cn()}</em>` : ''}</b><span>${l}</span></button>`)}</nav></div>`;
+    : `<div class="shell cust"><header class="top"><img class="logo-s" src="${LOGO}" alt=""><h1>${TAB.find((t) => t[0] == U.scr)[1]}</h1>${U.scr == 'catering' ? chip(U.tb ? 'Table ' + U.tb : 'Order online') : U.mode == 'dine_in' && U.tb ? chip('Dine in · Table ' + U.tb, 'tb-chip') : chip('Delivery')}</header><div class="page ${anim ? 'in' : ''}">${V[U.scr]()}</div><nav class="tabs">${L(TAB.filter(([key]) => (U.tb || key != 'help') && (U.mode == 'dine_in' || key != 'help')), ([k, l, i]) => `<button class="nav ${k == U.scr ? 'on' : ''}" data-a="go" data-v="${k}"><b>${ico(i)}${k == 'order' && cn() ? `<em class="bdg">${cn()}</em>` : ''}</b><span>${l}</span></button>`)}</nav></div>`;
   if ($('.page')) $('.page').scrollTop = y;
   if ($('.slides')) $('.slides').scrollLeft = U.sl * $('.slides').clientWidth;
   $('.cats .pill.on')?.scrollIntoView({ inline: 'center', block: 'nearest' });
@@ -155,7 +163,24 @@ const A = {
     setTimeout(() => ((U.land = 0), render(1)), 550);
     setTimeout(() => w.remove(), 1100);
   },
-  go: (k) => ((U.scr = k), render(1)),
+  go: (k) => {
+    if (k == 'delivery') U.mode = 'delivery';
+    U.scr = k;
+    render(1);
+  },
+  mode: (mode) => {
+    if (mode == 'dine_in' && !U.tb) return toast('Scan an active table QR code to order Dine in.');
+    if (!['dine_in', 'delivery'].includes(mode)) return;
+    U.mode = mode;
+    U.orderKey = '';
+    U.deliveryKey = '';
+    U.cateringKey = '';
+    if (mode == 'delivery' && U.land) {
+      U.land = 0;
+      U.scr = 'menu';
+    }
+    render(1);
+  },
   cat: (c) => ((U.cat = c), (U.q = ''), render(), ($('.page').scrollTop = 0)),
   slide: (i) => {
     const s = $('.slides');
@@ -179,10 +204,12 @@ const A = {
     render();
   },
   place: async () => {
-    if (!U.tb) return toast('Choose delivery or catering for an online request');
+    if (U.mode != 'dine_in') return toast('Choose Dine in to send an order to a table');
+    if (!U.tb) return toast('Dine-in requires an active table QR code');
     if (U.cart.some(([i]) => !M(i).on)) return toast('A dish just sold out, please remove it');
     try {
       await API.action('order', {
+        mode: 'dine_in',
         table: U.tb,
         items: U.cart.map(([id, quantity]) => ({ id, quantity })),
         idempotencyKey: U.orderKey || (U.orderKey = API.idempotencyKey()),
@@ -236,11 +263,13 @@ const A = {
     }
   },
   submitDelivery: async () => {
+    if (U.mode != 'delivery') return toast('Choose Delivery to submit this request');
     if (!U.cart.length) return toast('Add dishes to your cart first');
     if (U.deliveryPending) return;
     U.deliveryPending = true;
     try {
       await API.action('customer-delivery', {
+        mode: 'delivery',
         name: U.deliveryName || '',
         phone: U.deliveryPhone || '',
         address: U.deliveryAddress || '',
@@ -265,6 +294,7 @@ const A = {
     render();
   },
   submitCatering: async () => {
+    if (!selectedCateringItems().length) return toast('Select at least one menu item');
     if (U.cateringPending) return;
     U.cateringPending = true;
     try {
@@ -273,6 +303,7 @@ const A = {
         phone: U.cateringPhone || '',
         eventDate: U.eventDate || '',
         guestCount: U.guestCount || '',
+        items: selectedCateringItems().map(([id, quantity]) => ({ id, quantity })),
         requirements: U.cateringRequirements || '',
         requestKey: U.cateringKey || (U.cateringKey = API.idempotencyKey()),
       });
@@ -289,6 +320,44 @@ const A = {
   newcatering: () => {
     U.cateringSent = false;
     U.cateringName = U.cateringPhone = U.eventDate = U.guestCount = U.cateringRequirements = '';
+    U.cateringItems = [];
+    U.cateringKey = '';
+    render();
+  },
+  cateringAddItem: () => {
+    const id = +$('#cateringMenuItem').value;
+    const quantity = +$('#cateringMenuQuantity').value;
+    const menuItem = M(id);
+    if (!menuItem?.on || !Number.isInteger(quantity) || quantity < 1 || quantity > 10000) {
+      return toast('Choose an available dish and a valid quantity');
+    }
+    const selected = selectedCateringItems().find((item) => item[0] == id);
+    if (selected) {
+      if (selected[1] + quantity > 10000) return toast('Maximum quantity is 10000 per dish');
+      selected[1] += quantity;
+    } else {
+      U.cateringItems.push([id, quantity]);
+    }
+    U.cateringKey = '';
+    render();
+  },
+  cateringAddOne: (id) => {
+    const item = selectedCateringItems().find((line) => line[0] == id);
+    if (!item || item[1] >= 10000) return toast('Maximum quantity is 10000 per dish');
+    item[1]++;
+    U.cateringKey = '';
+    render();
+  },
+  cateringSubItem: (id) => {
+    const item = selectedCateringItems().find((line) => line[0] == id);
+    if (!item) return;
+    item[1]--;
+    if (item[1] < 1) U.cateringItems = selectedCateringItems().filter((line) => line !== item);
+    U.cateringKey = '';
+    render();
+  },
+  cateringRemoveItem: (id) => {
+    U.cateringItems = selectedCateringItems().filter((line) => line[0] != id);
     U.cateringKey = '';
     render();
   },
@@ -330,7 +399,17 @@ setInterval(() => {
   if (!s || U.land || document.hidden || Date.now() < U.hold) return;
   s.scrollTo({ left: ((U.sl + 1) % s.children.length) * s.clientWidth, behavior: 'smooth' });
 }, 4500);
-API.initialize().then(() => render(1)).catch((error) => toast(error.message));
+API.initialize().then(() => {
+  if (!TB.includes(U.tb)) {
+    U.tb = 0;
+    U.mode = 'delivery';
+    U.land = 0;
+  } else if (U.tb) {
+    U.mode = 'dine_in';
+    U.land = 1;
+  }
+  render(1);
+}).catch((error) => toast(error.message));
 setInterval(async () => {
   if (document.hidden || /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
   try {

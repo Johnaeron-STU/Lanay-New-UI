@@ -1,5 +1,20 @@
 const ROLE = 'owner';
-const deliveryNext = { pending: 'confirmed', confirmed: 'preparing', preparing: 'ready', ready: 'completed' };
+const deliveryNext = { pending: 'confirmed', confirmed: 'preparing', preparing: 'out_for_delivery', ready: 'out_for_delivery', out_for_delivery: 'delivered' };
+const deliveryLabels = {
+  pending: 'Pending confirmation',
+  confirmed: 'Confirmed',
+  preparing: 'Preparing',
+  ready: 'Ready for dispatch',
+  out_for_delivery: 'Out for delivery',
+  delivered: 'Delivered',
+  declined: 'Declined',
+};
+const deliveryActionLabels = {
+  confirmed: 'Confirm request',
+  preparing: 'Start preparing',
+  out_for_delivery: 'Mark out for delivery',
+  delivered: 'Mark delivered',
+};
 const cateringStatuses = ['new', 'contacted', 'quoted', 'confirmed', 'declined'];
 const cateringNoteValue = (value) => {
   const decoded = document.createElement('textarea');
@@ -65,33 +80,25 @@ const V = {
           `${request[1]}<br>${request[2]}`,
           request[3],
           request[4].map((item) => `${item.quantity}× ${item.name}`).join('<br>'),
-          chip(request[5], request[5] == 'completed' ? 'ok' : 'warn'),
-          deliveryNext[request[5]] ? `<button class="btn g" data-a="deliveryRequestStatus" data-v="${request[0]}">${deliveryNext[request[5]] == 'confirmed' ? 'Confirm' : 'Mark ' + deliveryNext[request[5]]}</button><button class="btn g" data-a="declineDelivery" data-v="${request[0]}">Decline</button>` : '—',
+          chip(deliveryLabels[request[5]] || request[5], ['delivered'].includes(request[5]) ? 'ok' : request[5] == 'declined' ? 'bad' : 'warn'),
+          `${deliveryNext[request[5]] ? `<button class="btn g" data-a="deliveryRequestStatus" data-v="${request[0]}">${deliveryActionLabels[deliveryNext[request[5]]]}</button>` : ''}${['pending', 'confirmed', 'preparing', 'ready'].includes(request[5]) ? `<button class="btn g" data-a="declineDelivery" data-v="${request[0]}">Decline</button>` : ''}` || '—',
         ]))
-      : '<p class="mut">No customer delivery requests yet.</p>'}<p class="mut">Confirm delivery availability, fee and payment arrangements directly with the customer; no online payment is collected.</p><h3>Staff-created deliveries</h3>${tbl(
-      ['Order', 'Items', 'Status', ''],
-      T.deliv.map((d, i) => [
-        d[0],
-        d[1],
-        chip(d[2], d[2] == 'Delivered' ? 'ok' : 'warn'),
-        `<button class="btn g" data-a="dst" data-v="${d[3]}">Update status</button>`,
-      ])
-    )}` +
-    `<div class="card row rise" style="flex-wrap:wrap"><input id="dn" placeholder="Delivery / takeout name"><input id="dd" placeholder="Items and details"><button class="btn" data-a="adddelivery">Add delivery</button></div>`,
+      : '<p class="mut">No customer delivery requests yet.</p>'}<p class="mut">Confirm availability and coordinate any fee or payment directly with the customer. This queue does not calculate fees or collect payment.</p>`,
   'owner.cater': () =>
     `<h3>Customer catering inquiries</h3>${T.cateringInquiries?.length
-      ? tbl(['Inquiry', 'Source', 'Contact', 'Event date', 'Guests', 'Requirements', 'Status', 'Follow-up notes', 'Action'], T.cateringInquiries.map((inquiry) => [
+      ? tbl(['Inquiry', 'Source', 'Contact', 'Event date', 'Guests', 'Requested menu', 'Requirements', 'Status', 'Follow-up notes', 'Action'], T.cateringInquiries.map((inquiry) => [
           '#' + inquiry[0],
           chip(inquiry[8] == 'staff' ? 'Staff' : 'Online', inquiry[8] == 'staff' ? 'info' : 'ok'),
           `${inquiry[1]}<br>${inquiry[2]}`,
           inquiry[3],
           inquiry[4],
+          (inquiry[10] || []).map(([name, quantity]) => `${quantity}× ${name}`).join('<br>'),
           inquiry[5],
-          chip(inquiry[6], inquiry[6] == 'completed' ? 'ok' : inquiry[6] == 'declined' ? 'bad' : 'info'),
+          chip(inquiry[6] == 'new' ? 'New / Pending' : inquiry[6] == 'completed' ? 'Completed (legacy)' : inquiry[6], inquiry[6] == 'declined' ? 'bad' : 'info'),
           `<textarea id="cateringNotes${inquiry[0]}" maxlength="3000" rows="2" placeholder="Follow-up notes">${cateringNoteValue(inquiry[9])}</textarea>`,
-          `<select id="cateringStatus${inquiry[0]}">${L(cateringStatuses, (status) => `<option value="${status}" ${status == inquiry[6] ? 'selected' : ''}>${status[0].toUpperCase() + status.slice(1)}</option>`)}${inquiry[6] == 'completed' ? '<option value="completed" selected>Completed (legacy)</option>' : ''}</select><button class="btn g" data-a="saveCateringInquiry" data-v="${inquiry[0]}">Save</button>`,
+          `<select id="cateringStatus${inquiry[0]}">${L(cateringStatuses, (status) => `<option value="${status}" ${status == inquiry[6] ? 'selected' : ''}>${status == 'new' ? 'New / Pending' : status[0].toUpperCase() + status.slice(1)}</option>`)}${inquiry[6] == 'completed' ? '<option value="completed" selected>Completed (legacy)</option>' : ''}</select><button class="btn g" data-a="saveCateringInquiry" data-v="${inquiry[0]}">Save</button>`,
         ]))
-      : '<p class="mut">No catering inquiries yet.</p>'}<p class="mut">Online inquiries and staff-entered leads share this queue. Confirmed is a staff coordination status only; no booking or payment is created automatically.</p><h3>Add a staff inquiry</h3><div class="card col rise"><div class="row" style="flex-wrap:wrap"><input id="ccname" maxlength="120" placeholder="Contact name" required><input id="ccphone" maxlength="30" type="tel" placeholder="Phone number" required><input id="ccdate" type="date" min="${new Date().toISOString().slice(0, 10)}" required><input id="ccguests" type="number" min="1" max="10000" step="1" placeholder="Guest count" required></div><textarea id="ccrequirements" maxlength="3000" placeholder="Event requirements" required></textarea><textarea id="ccnotes" maxlength="3000" placeholder="Follow-up notes (optional)"></textarea><button class="btn" data-a="addcater">Add to inquiry queue</button></div>`,
+      : '<p class="mut">No catering inquiries yet.</p>'}<p class="mut">Online quote applications and staff-entered leads share this queue. Confirmed is a staff coordination status only; no booking or payment is created automatically.</p><h3>Add a staff inquiry</h3><div class="card col rise"><div class="row" style="flex-wrap:wrap"><input id="ccname" maxlength="120" placeholder="Contact name" required><input id="ccphone" maxlength="30" type="tel" placeholder="Phone number" required><input id="ccdate" type="date" min="${new Date().toISOString().slice(0, 10)}" required><input id="ccguests" type="number" min="1" max="10000" step="1" placeholder="Guest count" required></div><h4>Requested menu items</h4><div class="grid stag">${L(MENU.filter((item) => item.on), (item) => `<div class="card row sp"><label><input type="checkbox" data-cater-item value="${item.id}"> ${item.n}</label><input style="width:90px" type="number" min="1" max="10000" value="1" data-cater-qty="${item.id}"></div>`)}</div><textarea id="ccrequirements" maxlength="3000" placeholder="Event requirements" required></textarea><textarea id="ccnotes" maxlength="3000" placeholder="Follow-up notes (optional)"></textarea><button class="btn" data-a="addcater">Add to inquiry queue</button></div>`,
   'owner.fb': () =>
     `<div class="grid stag">${L(S.fb, (f) => `<div class="card tint col"><div class="row sp"><b>${f[0]}</b><span class="gold">${L([1, 2, 3, 4, 5], (k) => ico('star', k <= f[1] ? 'fill' : ''))}</span></div><div class="mut">${f[2]}</div></div>`)}</div>`,
   'owner.log': () =>
@@ -248,22 +255,19 @@ const A = {
       toast(error.message);
     }
   },
-  adddelivery: async () => {
-    try {
-      await API.action('delivery-create', { name: $('#dn').value, details: $('#dd').value });
-      await API.load();
-      render();
-    } catch (error) {
-      toast(error.message);
-    }
-  },
   addcater: async () => {
     try {
+      const items = $$('[data-cater-item]:checked').map((checkbox) => ({
+        id: +checkbox.value,
+        quantity: +$(`[data-cater-qty="${checkbox.value}"]`).value,
+      }));
+      if (!items.length) return toast('Select at least one menu item');
       await API.action('catering-create', {
         name: $('#ccname').value,
         phone: $('#ccphone').value,
         eventDate: $('#ccdate').value,
         guestCount: $('#ccguests').value,
+        items,
         requirements: $('#ccrequirements').value,
         followUpNotes: $('#ccnotes').value,
       });
