@@ -4,7 +4,6 @@ const R = {
     n: 'Kitchen',
     d: 'Tickets and timers',
     e: 'flame',
-    pin: '2222',
     nav: [
       ['tickets', 'Tickets', 'ticket'],
       ['status', 'Menu status', 'utensils'],
@@ -48,25 +47,41 @@ const A = {
     U.f = v;
     render();
   },
-  st: (v) => {
+  st: async (v) => {
     const [i, s] = v.split(':');
-    S.orders.find((o) => o.id == i).st = s;
-    lg(`Order #${i} is ${s}`);
-    render();
-    toast(`Order #${i} is ${s}`);
+    try {
+      await API.action('status', { orderId: +i, status: s });
+      await API.load();
+      render();
+      toast(`Order #${i} is ${s}`);
+    } catch (error) {
+      toast(error.message);
+    }
   },
-  tog: (id) => {
+  tog: async (id) => {
     const m = M(id);
-    m.on ^= 1;
-    lg(`${m.n} ${m.on ? 'back on the menu' : 'marked sold out'}`);
-    render();
+    try {
+      await API.action('menu-update', { id: +id, available: !m.on });
+      await API.load();
+      render();
+    } catch (error) {
+      toast(error.message);
+    }
   },
-  waste: () => {
+  waste: async () => {
     if (!$('#wa').value) return toast('Enter an amount');
-    T.waste.unshift([clock(), $('#wi').value, $('#wa').value, $('#wr').value]);
-    lg('Logged waste: ' + $('#wi').value);
-    render();
-    toast('Waste saved');
+    const stock = T.stock.find((item) => item[0] === $('#wi').value);
+    if (!stock) return toast('Choose a stock item');
+    const amount = Number.parseFloat($('#wa').value);
+    if (!(amount > 0)) return toast('Enter a valid amount');
+    try {
+      await API.action('waste', { stock: stock[0], amount, reason: $('#wr').value });
+      await API.load();
+      render();
+      toast('Waste saved');
+    } catch (error) {
+      toast(error.message);
+    }
   },
 };
 boot();

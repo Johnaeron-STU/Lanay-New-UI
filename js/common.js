@@ -1,7 +1,7 @@
 const $ = (q, e = document) => e.querySelector(q),
   $$ = (q, e = document) => [...e.querySelectorAll(q)];
 const L = (a, f) => a.map(f).join('');
-const ico = (n, c) => `<svg class="i ${c || ''}"><use href="icons.svg#i-${n}"/></svg>`;
+const ico = (n, c) => `<svg class="i ${c || ''}"><use href="${appUrl('icons.svg')}#i-${n}"/></svg>`;
 
 const P = (n) =>
   '₱' + (+n).toLocaleString('en', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -9,9 +9,9 @@ const clock = () => new Date().toLocaleTimeString([], { hour: '2-digit', minute:
 const ago = (t) => Math.max(1, Math.round((Date.now() - t) / 6e4)) + ' min';
 
 const M = (id) => MENU.find((m) => m.id == id);
-const sum = (o) => o.it.reduce((s, [i, q]) => s + M(i).p * q, 0);
+const sum = (o) => o.subtotal != null ? +o.subtotal : o.it.reduce((s, [i, q]) => s + (M(i)?.p || 0) * q, 0);
 const lines = (o) => o.it.map(([i, q]) => q + '× ' + M(i).n).join(', ');
-const live = () => S.orders.filter((o) => o.st != 'paid');
+const live = () => S.orders.filter((o) => !['paid', 'cancelled', 'refunded'].includes(o.st));
 const lg = (t) => T.log.unshift([clock(), R[me].n, t]);
 const chip = (t, c) => `<span class="chip ${c || ''}">${t}</span>`;
 const tabs = (a, cur, arr) =>
@@ -32,7 +32,7 @@ const tstat = (n) => {
 };
 const cur = () => U.cur || (U.cur = { tb: 0, it: [] });
 const qn = (id) => (cur().it.find((x) => x[0] == id) || [0, 0])[1];
-const pic = (m) => `<svg class="ph" viewBox="0 0 200 120"><use href="icons.svg#ph"/></svg>` + (m.img ? `<img src="${IMG_DIR + m.img}" alt="${m.n}" onerror="this.remove()">` : '');
+const pic = (m) => `<svg class="ph" viewBox="0 0 200 120"><use href="${appUrl('icons.svg')}#ph"/></svg>` + (m.img ? `<img src="${appUrl(IMG_DIR + m.img)}" alt="${m.n}" onerror="this.remove()">` : '');
 const dish = (m) =>
   `<div class="card hov fl ${m.on ? '' : 'off'}"><div class="dish c-${m.c}">${pic(m)}</div><b style="display:block;margin:10px 0 4px">${m.n}</b><div class="row sp push"><b style="color:var(--ac)">${P(m.p)}</b>${m.on ? `<div class="qty"><button data-a="sub" data-v="${m.id}">−</button><b>${qn(m.id)}</b><button class="p" data-a="add" data-v="${m.id}">+</button></div>` : chip('Sold out', 'bad')}</div></div>`;
 const browse = () =>
@@ -60,7 +60,7 @@ const qr = (n) => {
   for (let y = 0; y < c; y++) for (let x = 0; x < c; x++) if (q.isDark(y, x)) r += `<rect x="${x + m}" y="${y + m}" width="1" height="1"/>`;
   return `<svg viewBox="0 0 ${c + 2 * m} ${c + 2 * m}" width="140" style="display:block;margin:0 auto 8px;background:#fff">${r}</svg>`;
 };
-const qrUrl = (n) => new URL('customer/index.html?table=' + n, location.href).href;
+const qrUrl = (n) => appUrl('customer/index.html?table=' + n);
 const empty = (e, t, d) =>
   `<div class="card rise" style="text-align:center;padding:48px"><div class="eic">${ico(e)}</div><b>${t}</b><p class="mut">${d}</p></div>`;
 
@@ -77,26 +77,30 @@ const shell = (anim) => {
 };
 const login = (anim) => {
   const r = R[ROLE];
-  return `<div class="login ${anim ? 'in' : ''}"><img class="brand rise" src="${LOGO}" alt="Lanay Restaurant"><h2 class="rise">${r.n}</h2><p class="mut rise">Enter your 4-digit PIN.</p><div class="row dots rise">${L([0, 1, 2, 3], (i) => `<i class="${i < U.pin.length ? 'f' : ''}"></i>`)}</div><div class="pad rise">${L(['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', '⌫'], (k) => (k ? `<button data-a="key" data-v="${k}">${k}</button>` : '<span></span>'))}</div><a class="btn g" href="index.html">Back to roles</a></div>`;
+  return `<div class="login ${anim ? 'in' : ''}"><img class="brand rise" src="${LOGO}" alt="Lanay Restaurant"><h2 class="rise">${r.n}</h2><p class="mut rise">Sign in with your staff account.</p><form class="col rise" data-form="login"><input type="email" name="email" autocomplete="username" placeholder="Staff email" required><input type="password" name="password" autocomplete="current-password" placeholder="Password" required><button class="btn w" type="submit">Sign in</button></form><a class="btn g" href="index.html">Back to roles</a></div>`;
 };
 let me = null,
   scr = '',
   U = {};
 function render(a) {
-  API.save();
   draw(a);
 }
-function boot() {
-  U = { want: ROLE, pin: '' };
-  API.load();
-  render(1);
-}
-addEventListener('storage', (e) => {
-  if (e.key == API.KP || e.key == API.KT) {
-    API.load();
-    if (me && !/INPUT|SELECT/.test(document.activeElement.tagName)) draw();
+async function boot() {
+  U = { want: ROLE };
+  try {
+    await API.initialize();
+    if (API.staff?.role === ROLE) {
+      me = ROLE;
+      scr = R[me].nav[0][0];
+    } else if (API.staff) {
+      await API.logout();
+    }
+    render(1);
+  } catch (error) {
+    render(1);
+    toast(error.message);
   }
-});
+}
 function draw(anim) {
   const y = $('.page')?.scrollTop || 0;
   document.body.dataset.role = me || ROLE;
@@ -141,24 +145,17 @@ const A_COMMON = {
       render(1);
     }
   },
-  key: (k) => {
-    if (k == '⌫') U.pin = U.pin.slice(0, -1);
-    else if (U.pin.length < 4) U.pin += k;
-    render();
-    if (U.pin.length == 4) {
-      if (U.pin == R[U.want].pin) {
-        me = U.want;
-        U = {};
-        scr = R[me].nav[0][0];
-        lg('Signed in');
-        render(1);
-      } else {
-        $('.dots').classList.add('shake');
-        setTimeout(() => {
-          U.pin = '';
-          render();
-        }, 450);
-      }
+  login: async (form) => {
+    try {
+      const data = new FormData(form);
+      await API.login(data.get('email'), data.get('password'), ROLE);
+      me = ROLE;
+      U = {};
+      scr = R[me].nav[0][0];
+      await API.load();
+      render(1);
+    } catch (error) {
+      toast(error.message);
     }
   },
   bell: () => {
@@ -167,9 +164,15 @@ const A_COMMON = {
       `<h3>Alerts</h3><div class="col" style="margin-top:12px">${a.length ? L(a, (x) => `<div class="card">${x}</div>`) : '<p class="mut">Nothing needs attention.</p>'}${me == 'waiter' && S.calls.length ? '<button class="btn g" data-a="clr">Clear table calls</button>' : ''}</div>`
     );
   },
-  out: () => {
+  out: async () => {
+    try {
+      await API.logout();
+    } catch (error) {
+      toast(error.message);
+      return;
+    }
     me = null;
-    U = { want: ROLE, pin: '' };
+    U = {};
     render(1);
   },
 };
@@ -178,9 +181,18 @@ document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-a]');
   if (b && A[b.dataset.a]) A[b.dataset.a](b.dataset.v);
 });
-document.addEventListener('keydown', (e) => {
-  if (!me && U.want) {
-    if (/^\d$/.test(e.key)) A.key(e.key);
-    if (e.key == 'Backspace') A.key('⌫');
+document.addEventListener('submit', (e) => {
+  if (e.target.matches('[data-form="login"]')) {
+    e.preventDefault();
+    A_COMMON.login(e.target);
   }
 });
+setInterval(async () => {
+  if (!me || document.hidden || /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
+  try {
+    await API.load();
+    draw();
+  } catch (error) {
+    toast(error.message);
+  }
+}, 4000);

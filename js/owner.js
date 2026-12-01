@@ -1,10 +1,11 @@
 const ROLE = 'owner';
+const deliveryNext = { pending: 'confirmed', confirmed: 'preparing', preparing: 'ready', ready: 'completed' };
+const cateringNext = { pending: 'contacted', contacted: 'quoted', quoted: 'confirmed', confirmed: 'completed' };
 const R = {
   owner: {
     n: 'Owner',
     d: 'Menu, stock and reports',
     e: 'store',
-    pin: '4444',
     nav: [
       ['reports', 'Reports', 'chart-line'],
       ['menu', 'Menu', 'book-open'],
@@ -20,21 +21,16 @@ const R = {
     ],
   },
 };
-const alerts = () => T.stock.filter((s) => s[2] < s[3]).map((s) => `Low stock: ${s[0]}`);
+const alerts = () => T.stock.filter((s) => s[2] <= s[3]).map((s) => `Low stock: ${s[0]}`);
 const V = {
   'owner.reports': () => {
-    const w = [8200, 9400, 7800, 11200, 15600, 12300, T.sales],
-      d = w.map((v, i) => (i ? 'L' : 'M') + i * 100 + ' ' + (185 - v / 115)).join(' ');
-    const best = MENU.map((m) => [
-      m,
-      S.orders.reduce((a, o) => a + o.it.reduce((b, [i, q]) => b + (i == m.id ? q : 0), 0), 0) +
-        ((m.id * 3) % 11) +
-        20,
-    ])
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 5);
-    return `<div class="grid stag">${stat('Sales today', Math.round(T.sales), '₱')}${stat('Orders', S.orders.length)}${stat('Bill to receipt', '1:48')}${stat('Guest rating', (S.fb.reduce((a, f) => a + f[1], 0) / S.fb.length).toFixed(1))}</div>
-<div class="two"><div class="card rise"><h3>Sales this week</h3><svg viewBox="0 0 600 200" style="width:100%"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--ac)" stop-opacity=".35"/><stop offset="1" stop-color="var(--ac)" stop-opacity="0"/></linearGradient></defs><path d="${d} L600 200 L0 200Z" fill="url(#g)"/><path class="draw" d="${d}" fill="none" stroke="var(--ac)" stroke-width="4" stroke-linecap="round"/></svg><div class="row sp mut">${L(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], (x) => `<span>${x}</span>`)}</div></div><div class="card col rise"><h3>Best sellers</h3>${L(best, ([m, n]) => `<div><div class="row sp"><span>${ico(m.e)} ${m.n}</span><b>${n}</b></div><div class="bar"><i style="width:${(n / best[0][1]) * 100}%"></i></div></div>`)}</div></div>`;
+    const week = T.weekly || [],
+      max = Math.max(1, ...week.map((row) => row[1])),
+      d = week.map((row, i) => `${i ? 'L' : 'M'} ${week.length < 2 ? 300 : i * (600 / (week.length - 1))} ${185 - (row[1] / max) * 150}`).join(' '),
+      best = (T.best || []).map(([id, quantity]) => [M(id), quantity]).filter(([m]) => m);
+    const rating = S.fb.length ? (S.fb.reduce((a, f) => a + f[1], 0) / S.fb.length).toFixed(1) : '—';
+    return `<div class="grid stag">${stat('Sales', Math.round(T.sales), '₱')}${stat('Orders', S.orders.length)}${stat('Guest rating', rating)}</div>
+<div class="two"><div class="card rise"><h3>Sales this week</h3>${week.length ? `<svg viewBox="0 0 600 200" style="width:100%"><path class="draw" d="${d}" fill="none" stroke="var(--ac)" stroke-width="4" stroke-linecap="round"/></svg><div class="row sp mut">${L(week, ([day, amount]) => `<span title="${P(amount)}">${day.slice(5)}</span>`)}</div>` : '<p class="mut">No sales recorded in the last seven days.</p>'}</div><div class="card col rise"><h3>Best sellers</h3>${best.length ? L(best, ([m, n]) => `<div><div class="row sp"><span>${ico(m.e)} ${m.n}</span><b>${n}</b></div><div class="bar"><i style="width:${(n / best[0][1]) * 100}%"></i></div></div>`) : '<p class="mut">No paid orders yet.</p>'}</div></div>`;
   },
   'owner.menu': () =>
     tbl(
@@ -46,30 +42,51 @@ const V = {
         `<button class="sw ${m.on ? 'on' : ''}" data-a="tog" data-v="${m.id}"></button>`,
       ])
     ) +
-    `<div class="card row rise" style="flex-wrap:wrap"><input id="mn" placeholder="New item name" style="flex:2"><input id="mp" type="number" placeholder="Price" style="flex:1"><select id="mc" style="flex:1">${L(CATS, (c) => `<option>${c}</option>`)}</select><button class="btn" data-a="addm">Add item</button></div>`,
+    `<div class="card row rise" style="flex-wrap:wrap"><input id="mn" placeholder="New item name" style="flex:2"><input id="mp" type="number" min="0" step=".01" placeholder="Price" style="flex:1"><select id="mc" style="flex:1">${L(CATS, (c) => `<option>${c}</option>`)}</select><button class="btn" data-a="addm">Add item</button></div>`,
   'owner.stock': () =>
-    `<div class="two"><div class="col stag">${L(T.stock, (s) => `<div class="card"><div class="row sp"><b>${s[0]}</b>${s[2] < s[3] ? chip('Low', 'bad') : chip('OK', 'ok')}</div><div class="mut">${s[2]} ${s[1]} in stock, minimum ${s[3]} ${s[1]}</div><div class="bar" style="margin-top:8px"><i style="width:${Math.min(100, (s[2] / (s[3] * 2)) * 100)}%"></i></div></div>`)}</div><div class="card col rise" style="align-self:start"><h3>Add stock</h3><select id="si">${L(T.stock, (s) => `<option>${s[0]}</option>`)}</select><input id="sa" type="number" placeholder="Amount"><button class="btn" data-a="addst">Save to stock</button></div></div>`,
+    `<div class="two"><div class="col stag">${L(T.stock, (s) => `<div class="card"><div class="row sp"><b>${s[0]}</b>${s[2] <= s[3] ? chip('Low', 'bad') : chip('OK', 'ok')}</div><div class="mut">${s[2]} ${s[1]} in stock</div><div class="row sp"><label class="mut">Low-stock threshold (${s[1]})</label><input style="width:100px" type="number" min="0" step="any" value="${s[3]}" onchange="A.minstock(${s[4]},this.value)"></div><div class="bar" style="margin-top:8px"><i style="width:${Math.min(100, (s[2] / Math.max(1, s[3] * 2)) * 100)}%"></i></div></div>`)}</div><div class="col"><div class="card col rise"><h3>Add stock</h3><select id="si">${L(T.stock, (s) => `<option>${s[0]}</option>`)}</select><input id="sa" type="number" min="0.001" step="any" placeholder="Amount"><button class="btn" data-a="addst">Save to stock</button></div><div class="card col rise"><h3>Map a menu recipe</h3><p class="mut">Orders deduct configured ingredient quantities when submitted.</p><select id="ri">${L(MENU, (m) => `<option value="${m.id}">${m.n}</option>`)}</select><select id="rs">${L(T.stock, (s) => `<option>${s[0]}</option>`)}</select><input id="rq" type="number" min="0.001" step="any" placeholder="Quantity per menu item"><button class="btn" data-a="recipe">Save recipe</button></div></div></div>`,
   'owner.staff': () =>
     tbl(
       ['Name', 'Role', 'Status'],
       T.staff.map((s) => [s[0], s[1], chip('Active', 'ok')])
     ) +
-    `<div class="card row rise" style="flex-wrap:wrap"><input id="sn" placeholder="Name" style="flex:2"><select id="sr" style="flex:1"><option>Waiter</option><option>Kitchen</option><option>Cashier</option></select><button class="btn" data-a="addstaff">Create account</button></div>`,
+    `<div class="card row rise" style="flex-wrap:wrap"><input id="sn" placeholder="Name" style="flex:1"><input id="se" type="email" placeholder="Email" style="flex:1"><input id="spw" type="password" minlength="12" placeholder="Temporary password (12+ chars)" style="flex:1"><select id="sr" style="flex:1"><option value="waiter">Waiter</option><option value="kitchen">Kitchen</option><option value="cashier">Cashier</option><option value="owner">Owner</option></select><button class="btn" data-a="addstaff">Create account</button></div>`,
   'owner.deliv': () =>
-    tbl(
+    `<h3>Customer delivery requests</h3>${T.deliveryRequests?.length
+      ? tbl(['Request', 'Contact', 'Address', 'Requested items', 'Status', 'Action'], T.deliveryRequests.map((request) => [
+          '#' + request[0],
+          `${request[1]}<br>${request[2]}`,
+          request[3],
+          request[4].map((item) => `${item.quantity}× ${item.name}`).join('<br>'),
+          chip(request[5], request[5] == 'completed' ? 'ok' : 'warn'),
+          deliveryNext[request[5]] ? `<button class="btn g" data-a="deliveryRequestStatus" data-v="${request[0]}">${deliveryNext[request[5]] == 'confirmed' ? 'Confirm' : 'Mark ' + deliveryNext[request[5]]}</button><button class="btn g" data-a="declineDelivery" data-v="${request[0]}">Decline</button>` : '—',
+        ]))
+      : '<p class="mut">No customer delivery requests yet.</p>'}<p class="mut">Confirm delivery availability, fee and payment arrangements directly with the customer; no online payment is collected.</p><h3>Staff-created deliveries</h3>${tbl(
       ['Order', 'Items', 'Status', ''],
       T.deliv.map((d, i) => [
         d[0],
         d[1],
         chip(d[2], d[2] == 'Delivered' ? 'ok' : 'warn'),
-        `<button class="btn g" data-a="dst" data-v="${i}">Update status</button>`,
+        `<button class="btn g" data-a="dst" data-v="${d[3]}">Update status</button>`,
       ])
-    ),
+    )}` +
+    `<div class="card row rise" style="flex-wrap:wrap"><input id="dn" placeholder="Delivery / takeout name"><input id="dd" placeholder="Items and details"><button class="btn" data-a="adddelivery">Add delivery</button></div>`,
   'owner.cater': () =>
-    tbl(
+    `<h3>Customer catering inquiries</h3>${T.cateringInquiries?.length
+      ? tbl(['Inquiry', 'Contact', 'Event date', 'Guests', 'Requirements', 'Status', 'Action'], T.cateringInquiries.map((inquiry) => [
+          '#' + inquiry[0],
+          `${inquiry[1]}<br>${inquiry[2]}`,
+          inquiry[3],
+          inquiry[4],
+          inquiry[5],
+          chip(inquiry[6], inquiry[6] == 'completed' ? 'ok' : 'info'),
+          cateringNext[inquiry[6]] ? `<button class="btn g" data-a="cateringInquiryStatus" data-v="${inquiry[0]}">${cateringNext[inquiry[6]] == 'contacted' ? 'Mark contacted' : 'Mark ' + cateringNext[inquiry[6]]}</button>${['pending', 'contacted', 'quoted'].includes(inquiry[6]) ? `<button class="btn g" data-a="declineCatering" data-v="${inquiry[0]}">Decline</button>` : ''}` : '—',
+        ]))
+      : '<p class="mut">No customer catering inquiries yet.</p>'}<p class="mut">Follow up to discuss availability and a quote. Inquiries do not confirm a booking or payment.</p><h3>Staff catering records</h3>${tbl(
       ['Client', 'Event', 'Status'],
       T.cater.map((c) => [c[0], c[1], chip(c[2], 'info')])
-    ),
+    )}` +
+    `<div class="card row rise" style="flex-wrap:wrap"><input id="cc" placeholder="Client name"><input id="cd" placeholder="Event details"><button class="btn" data-a="addcater">Add inquiry</button></div>`,
   'owner.fb': () =>
     `<div class="grid stag">${L(S.fb, (f) => `<div class="card tint col"><div class="row sp"><b>${f[0]}</b><span class="gold">${L([1, 2, 3, 4, 5], (k) => ico('star', k <= f[1] ? 'fill' : ''))}</span></div><div class="mut">${f[2]}</div></div>`)}</div>`,
   'owner.log': () =>
@@ -101,56 +118,160 @@ const V = {
 };
 const A = {
   ...A_COMMON,
-  tog: (id) => {
+  tog: async (id) => {
     const m = M(id);
-    m.on ^= 1;
-    lg(`${m.n} ${m.on ? 'back on the menu' : 'marked sold out'}`);
-    render();
+    try {
+      await API.action('menu-update', { id: +id, available: !m.on });
+      await API.load();
+      render();
+    } catch (error) {
+      toast(error.message);
+    }
   },
-  price: (id, v) => {
-    const m = M(id);
-    m.p = +v;
-    lg('Changed price of ' + m.n);
-    toast('Price saved');
+  price: async (id, value) => {
+    const price = Number.parseFloat(value);
+    if (!Number.isFinite(price) || price < 0) return toast('Enter a valid price');
+    try {
+      await API.action('menu-update', { id: +id, price });
+      await API.load();
+      render();
+      toast('Price saved');
+    } catch (error) {
+      toast(error.message);
+    }
   },
-  addm: () => {
+  addm: async () => {
     const n = $('#mn').value,
       p = +$('#mp').value;
-    if (!n || !p) return toast('Enter a name and price');
-    MENU.push({
-      id: Math.max(...MENU.map((m) => m.id)) + 1,
-      n,
-      p,
-      c: $('#mc').value,
-      e: 'utensils',
-      on: 1,
-    });
-    lg('Added ' + n);
-    render();
+    if (!n.trim() || !Number.isFinite(p) || p < 0) return toast('Enter a name and valid price');
+    try {
+      await API.action('menu-create', { name: n, price: p, category: $('#mc').value });
+      await API.load();
+      render();
+    } catch (error) {
+      toast(error.message);
+    }
   },
-  addst: () => {
-    const a = +$('#sa').value;
-    if (!a) return toast('Enter an amount');
-    T.stock.find((s) => s[0] == $('#si').value)[2] += a;
-    lg('Added stock: ' + $('#si').value);
-    render();
-    toast('Stock saved');
+  addst: async () => {
+    const amount = Number.parseFloat($('#sa').value);
+    if (!Number.isFinite(amount) || amount <= 0) return toast('Enter a valid amount');
+    try {
+      await API.action('stock-add', { stock: $('#si').value, amount });
+      await API.load();
+      render();
+      toast('Stock saved');
+    } catch (error) {
+      toast(error.message);
+    }
   },
-  addstaff: () => {
-    if (!$('#sn').value) return toast('Enter a name');
-    T.staff.push([$('#sn').value, $('#sr').value]);
-    lg('Created account ' + $('#sn').value);
-    render();
+  recipe: async () => {
+    const quantity = Number.parseFloat($('#rq').value);
+    if (!Number.isFinite(quantity) || quantity <= 0) return toast('Enter a valid recipe quantity');
+    try {
+      await API.action('recipe-set', { menuItemId: +$('#ri').value, stock: $('#rs').value, quantity });
+      toast('Recipe saved');
+    } catch (error) {
+      toast(error.message);
+    }
   },
-  dst: (i) => {
-    const s = ['Preparing', 'Ready', 'Delivered'],
-      d = T.deliv[i];
-    d[2] = s[Math.min(2, s.indexOf(d[2]) + 1)];
-    render();
+  minstock: async (id, value) => {
+    const minimum = Number.parseFloat(value);
+    if (!Number.isFinite(minimum) || minimum < 0) return toast('Enter a valid minimum quantity');
+    try {
+      await API.action('stock-minimum', { id: +id, minimum });
+      await API.load();
+      render();
+    } catch (error) {
+      toast(error.message);
+    }
   },
-  set: (k) => {
-    S.set[k] ^= 1;
-    render();
+  addstaff: async () => {
+    try {
+      await API.action('staff-create', {
+        name: $('#sn').value,
+        email: $('#se').value,
+        password: $('#spw').value,
+        role: $('#sr').value,
+      });
+      await API.load();
+      render();
+      toast('Staff account created');
+    } catch (error) {
+      toast(error.message);
+    }
+  },
+  dst: async (id) => {
+    const delivery = T.deliv.find((row) => row[3] == id);
+    const next = { Preparing: 'ready', Ready: 'delivered' }[delivery?.[2]];
+    if (!next) return toast('This delivery is already complete');
+    try {
+      await API.action('delivery-status', { id: +id, status: next });
+      await API.load();
+      render();
+    } catch (error) {
+      toast(error.message);
+    }
+  },
+  deliveryRequestStatus: async (id) => {
+    const request = T.deliveryRequests?.find((row) => row[0] == id);
+    const next = deliveryNext[request?.[5]];
+    if (!next) return toast('This delivery request is already closed');
+    await A.updateDeliveryRequestStatus(id, next);
+  },
+  declineDelivery: async (id) => A.updateDeliveryRequestStatus(id, 'declined'),
+  updateDeliveryRequestStatus: async (id, status) => {
+    try {
+      await API.action('delivery-request-status', { id: +id, status });
+      await API.load();
+      render();
+      toast('Delivery request updated');
+    } catch (error) {
+      toast(error.message);
+    }
+  },
+  cateringInquiryStatus: async (id) => {
+    const inquiry = T.cateringInquiries?.find((row) => row[0] == id);
+    const next = cateringNext[inquiry?.[6]];
+    if (!next) return toast('This catering inquiry is already closed');
+    await A.updateCateringInquiryStatus(id, next);
+  },
+  declineCatering: async (id) => A.updateCateringInquiryStatus(id, 'declined'),
+  updateCateringInquiryStatus: async (id, status) => {
+    try {
+      await API.action('catering-inquiry-status', { id: +id, status });
+      await API.load();
+      render();
+      toast('Catering inquiry updated');
+    } catch (error) {
+      toast(error.message);
+    }
+  },
+  adddelivery: async () => {
+    try {
+      await API.action('delivery-create', { name: $('#dn').value, details: $('#dd').value });
+      await API.load();
+      render();
+    } catch (error) {
+      toast(error.message);
+    }
+  },
+  addcater: async () => {
+    try {
+      await API.action('catering-create', { client: $('#cc').value, details: $('#cd').value });
+      await API.load();
+      render();
+    } catch (error) {
+      toast(error.message);
+    }
+  },
+  set: async (k) => {
+    try {
+      await API.action('setting', { key: k, value: S.set[k] ? 0 : 1 });
+      await API.load();
+      render();
+    } catch (error) {
+      toast(error.message);
+    }
   },
 };
 boot();
