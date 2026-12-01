@@ -203,12 +203,14 @@ CREATE TABLE IF NOT EXISTS customer_delivery_requests (
 CREATE TABLE IF NOT EXISTS catering_inquiries (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
   request_key VARCHAR(100) NOT NULL UNIQUE,
+  source ENUM('online','staff') NOT NULL DEFAULT 'online',
   customer_name VARCHAR(120) NOT NULL,
   phone VARCHAR(30) NOT NULL,
   event_date DATE NOT NULL,
   guest_count INT UNSIGNED NOT NULL,
   requirements TEXT NOT NULL,
-  status ENUM('pending','contacted','quoted','confirmed','completed','declined') NOT NULL DEFAULT 'pending',
+  status ENUM('new','contacted','quoted','confirmed','declined','completed') NOT NULL DEFAULT 'new',
+  follow_up_notes TEXT NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT chk_catering_guest_count CHECK (guest_count BETWEEN 1 AND 10000)
 );

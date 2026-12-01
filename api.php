@@ -88,6 +88,26 @@ function valid_phone(mixed $value): string
     return $phone;
 }
 
+function valid_catering_fields(array $data): array
+{
+    $name = valid_text($data['name'] ?? null, 'Contact name', 120);
+    $phone = valid_phone($data['phone'] ?? null);
+    $eventDate = $data['eventDate'] ?? null;
+    $guests = filter_var($data['guestCount'] ?? null, FILTER_VALIDATE_INT);
+    $requirements = valid_text($data['requirements'] ?? null, 'Event requirements', 3000);
+    $date = is_string($eventDate) ? DateTimeImmutable::createFromFormat('!Y-m-d', $eventDate) : false;
+    $dateErrors = DateTimeImmutable::getLastErrors();
+    if (!$date || ($dateErrors !== false && ($dateErrors['warning_count'] || $dateErrors['error_count']))
+        || $date->format('Y-m-d') !== $eventDate || $eventDate < date('Y-m-d')) {
+        fail('Choose a valid event date today or later.');
+    }
+    if (!$guests || $guests < 1 || $guests > 10000) {
+        fail('Guest count must be between 1 and 10000.');
+    }
+
+    return [$name, $phone, $eventDate, $guests, $requirements];
+}
+
 function html_safe_data(mixed $value): mixed
 {
     if (is_string($value)) {
@@ -186,13 +206,12 @@ function get_bootstrap(PDO $db, ?array $staff, int $tableId): array
         ? $db->query('SELECT name, role FROM staff WHERE is_active = 1 ORDER BY id')->fetchAll()
         : [];
     $deliveries = $db->query('SELECT id, name, details, status FROM deliveries ORDER BY id DESC')->fetchAll();
-    $catering = $db->query('SELECT client_name, event_details, status FROM catering ORDER BY id DESC')->fetchAll();
     $customerDeliveries = $isOwner ? $db->query(
         'SELECT id, customer_name, phone, address, items_json, status, created_at
          FROM customer_delivery_requests ORDER BY id DESC LIMIT 200'
     )->fetchAll() : [];
     $cateringInquiries = $isOwner ? $db->query(
-        'SELECT id, customer_name, phone, event_date, guest_count, requirements, status, created_at
+        'SELECT id, customer_name, phone, event_date, guest_count, requirements, status, created_at, source, follow_up_notes
          FROM catering_inquiries ORDER BY id DESC LIMIT 200'
     )->fetchAll() : [];
     $feedback = $db->query('SELECT customer_name, rating, comment FROM feedback ORDER BY id DESC')->fetchAll();
@@ -257,7 +276,6 @@ function get_bootstrap(PDO $db, ?array $staff, int $tableId): array
             'stock' => ($isOwner || $isKitchen) ? array_map(static fn(array $s): array => [$s['name'], $s['unit'], (float)$s['quantity'], (float)$s['minimum_quantity'], (int)$s['id']], $stocks) : [],
             'staff' => array_map(static fn(array $s): array => [$s['name'], ucfirst($s['role'])], $staffRows),
             'deliv' => $isOwner ? array_map(static fn(array $d): array => [$d['name'], $d['details'], ucfirst($d['status']), (int)$d['id']], $deliveries) : [],
-            'cater' => $isOwner ? array_map(static fn(array $c): array => [$c['client_name'], $c['event_details'], ucfirst($c['status'])], $catering) : [],
             'deliveryRequests' => array_map(static fn(array $d): array => [
                 (int)$d['id'], $d['customer_name'], $d['phone'], $d['address'],
                 json_decode($d['items_json'], true) ?: [], $d['status'], $d['created_at'],
@@ -265,6 +283,7 @@ function get_bootstrap(PDO $db, ?array $staff, int $tableId): array
             'cateringInquiries' => array_map(static fn(array $c): array => [
                 (int)$c['id'], $c['customer_name'], $c['phone'], $c['event_date'],
                 (int)$c['guest_count'], $c['requirements'], $c['status'], $c['created_at'],
+                $c['source'], $c['follow_up_notes'] ?? '',
             ], $cateringInquiries),
             'waste' => array_map(static fn(array $w): array => [date('H:i', strtotime($w['created_at'])), $w['name'], $w['amount'], $w['reference']], $waste),
             'weekly' => $isOwner ? array_map(static fn(array $day): array => [$day['sale_date'], (float)$day['amount']], $weekly) : [],
@@ -585,21 +604,8 @@ function handle_request(PDO $db, string $method, string $action, array $data): v
     }
 
     if ($action === 'catering-inquiry') {
-        $name = valid_text($data['name'] ?? null, 'Contact name', 120);
-        $phone = valid_phone($data['phone'] ?? null);
+        [$name, $phone, $eventDate, $guests, $requirements] = valid_catering_fields($data);
         $requestKey = valid_text($data['requestKey'] ?? null, 'Request key', 100);
-        $eventDate = $data['eventDate'] ?? null;
-        $guests = filter_var($data['guestCount'] ?? null, FILTER_VALIDATE_INT);
-        $requirements = valid_text($data['requirements'] ?? null, 'Event requirements', 3000);
-        $date = is_string($eventDate) ? DateTimeImmutable::createFromFormat('!Y-m-d', $eventDate) : false;
-        $dateErrors = DateTimeImmutable::getLastErrors();
-        if (!$date || ($dateErrors !== false && ($dateErrors['warning_count'] || $dateErrors['error_count']))
-            || $date->format('Y-m-d') !== $eventDate || $eventDate < date('Y-m-d')) {
-            fail('Choose a valid event date today or later.');
-        }
-        if (!$guests || $guests < 1 || $guests > 10000) {
-            fail('Guest count must be between 1 and 10000.');
-        }
         $existing = $db->prepare('SELECT id FROM catering_inquiries WHERE request_key = ?');
         $existing->execute([$requestKey]);
         $existingId = $existing->fetchColumn();
@@ -608,9 +614,9 @@ function handle_request(PDO $db, string $method, string $action, array $data): v
         }
         try {
             $stmt = $db->prepare(
-                'INSERT INTO catering_inquiries (request_key,customer_name,phone,event_date,guest_count,requirements) VALUES (?,?,?,?,?,?)'
+                'INSERT INTO catering_inquiries (request_key,source,customer_name,phone,event_date,guest_count,requirements) VALUES (?,?,?,?,?,?,?)'
             );
-            $stmt->execute([$requestKey, $name, $phone, $eventDate, $guests, $requirements]);
+            $stmt->execute([$requestKey, 'online', $name, $phone, $eventDate, $guests, $requirements]);
         } catch (PDOException $error) {
             $existing->execute([$requestKey]);
             $existingId = $existing->fetchColumn();
@@ -643,24 +649,48 @@ function handle_request(PDO $db, string $method, string $action, array $data): v
         respond(['ok' => true]);
     }
 
-    if ($action === 'catering-inquiry-status') {
+    if ($action === 'catering-inquiry-update') {
         require_role('owner');
         $id = filter_var($data['id'] ?? null, FILTER_VALIDATE_INT);
-        $status = $data['status'] ?? '';
-        $allowed = [
-            'pending' => ['contacted', 'declined'],
-            'contacted' => ['quoted', 'declined'],
-            'quoted' => ['confirmed', 'declined'],
-            'confirmed' => ['completed'],
-        ];
-        $current = $db->prepare('SELECT status FROM catering_inquiries WHERE id = ?');
-        $current->execute([$id]);
-        $previous = $current->fetchColumn();
-        if (!$id || !$previous || !in_array($status, $allowed[$previous] ?? [], true)) {
-            fail('That catering inquiry state transition is not allowed.', 409);
+        if (!$id) {
+            fail('A valid catering inquiry id is required.');
         }
-        $db->prepare('UPDATE catering_inquiries SET status = ? WHERE id = ?')->execute([$status, $id]);
-        record_activity($db, (int)$staff['id'], 'Updated catering inquiry #' . $id . ' to ' . $status);
+        $currentSql = 'SELECT status, follow_up_notes FROM catering_inquiries WHERE id = ?';
+        $current = $db->prepare($currentSql);
+        $current->execute([$id]);
+        $previous = $current->fetch();
+        if (!$previous) {
+            fail('Catering inquiry not found.', 404);
+        }
+        $status = $data['status'] ?? $previous['status'];
+        $notes = $data['followUpNotes'] ?? $previous['follow_up_notes'] ?? '';
+        $allowedStatuses = ['new', 'contacted', 'quoted', 'confirmed', 'declined'];
+        if ($previous['status'] === 'completed') {
+            $allowedStatuses[] = 'completed';
+        }
+        if (!is_string($status) || !in_array($status, $allowedStatuses, true)) {
+            fail('Choose New, Contacted, Quoted, Confirmed, or Declined.');
+        }
+        if (!is_string($notes)) {
+            fail('Follow-up notes must be text.');
+        }
+        $notes = trim($notes);
+        $notesLength = function_exists('mb_strlen') ? mb_strlen($notes, 'UTF-8') : strlen($notes);
+        if ($notesLength > 3000) {
+            fail('Follow-up notes may not exceed 3000 characters.');
+        }
+        $db->beginTransaction();
+        try {
+            $update = $db->prepare('UPDATE catering_inquiries SET status = ?, follow_up_notes = ? WHERE id = ?');
+            $update->execute([$status, $notes !== '' ? $notes : null, $id]);
+            record_activity($db, (int)$staff['id'], 'Updated catering inquiry #' . $id . ' to ' . $status);
+            $db->commit();
+        } catch (Throwable $error) {
+            if ($db->inTransaction()) {
+                $db->rollBack();
+            }
+            throw $error;
+        }
         respond(['ok' => true]);
     }
 
@@ -1126,13 +1156,24 @@ function handle_request(PDO $db, string $method, string $action, array $data): v
 
     if ($action === 'catering-create') {
         require_role('owner');
-        $client = valid_text($data['client'] ?? null, 'Client name', 120);
-        $details = valid_text($data['details'] ?? null, 'Event details', 500);
-        $stmt = $db->prepare('INSERT INTO catering (client_name,event_details) VALUES (?,?)');
-        $stmt->execute([$client, $details]);
-        $cateringId = (int)$db->lastInsertId();
-        record_activity($db, (int)$staff['id'], 'Added catering inquiry for ' . $client);
-        respond(['id' => $cateringId], 201);
+        [$name, $phone, $eventDate, $guests, $requirements] = valid_catering_fields($data);
+        $requestKey = 'staff-' . bin2hex(random_bytes(16));
+        $stmt = $db->prepare(
+            'INSERT INTO catering_inquiries (request_key,source,customer_name,phone,event_date,guest_count,requirements,follow_up_notes) VALUES (?,?,?,?,?,?,?,?)'
+        );
+        $notes = $data['followUpNotes'] ?? '';
+        if (!is_string($notes)) {
+            fail('Follow-up notes must be text.');
+        }
+        $notes = trim($notes);
+        $notesLength = function_exists('mb_strlen') ? mb_strlen($notes, 'UTF-8') : strlen($notes);
+        if ($notesLength > 3000) {
+            fail('Follow-up notes may not exceed 3000 characters.');
+        }
+        $stmt->execute([$requestKey, 'staff', $name, $phone, $eventDate, $guests, $requirements, $notes !== '' ? $notes : null]);
+        $inquiryId = (int)$db->lastInsertId();
+        record_activity($db, (int)$staff['id'], 'Added staff catering inquiry #' . $inquiryId);
+        respond(['id' => $inquiryId], 201);
     }
 
     fail('Unknown API action.', 404);

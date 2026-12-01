@@ -1,6 +1,13 @@
 const ROLE = 'owner';
 const deliveryNext = { pending: 'confirmed', confirmed: 'preparing', preparing: 'ready', ready: 'completed' };
-const cateringNext = { pending: 'contacted', contacted: 'quoted', quoted: 'confirmed', confirmed: 'completed' };
+const cateringStatuses = ['new', 'contacted', 'quoted', 'confirmed', 'declined'];
+const cateringNoteValue = (value) => {
+  const decoded = document.createElement('textarea');
+  decoded.innerHTML = value || '';
+  return decoded.value.replace(/[&<>"']/g, (character) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  })[character]);
+};
 const R = {
   owner: {
     n: 'Owner',
@@ -73,20 +80,18 @@ const V = {
     `<div class="card row rise" style="flex-wrap:wrap"><input id="dn" placeholder="Delivery / takeout name"><input id="dd" placeholder="Items and details"><button class="btn" data-a="adddelivery">Add delivery</button></div>`,
   'owner.cater': () =>
     `<h3>Customer catering inquiries</h3>${T.cateringInquiries?.length
-      ? tbl(['Inquiry', 'Contact', 'Event date', 'Guests', 'Requirements', 'Status', 'Action'], T.cateringInquiries.map((inquiry) => [
+      ? tbl(['Inquiry', 'Source', 'Contact', 'Event date', 'Guests', 'Requirements', 'Status', 'Follow-up notes', 'Action'], T.cateringInquiries.map((inquiry) => [
           '#' + inquiry[0],
+          chip(inquiry[8] == 'staff' ? 'Staff' : 'Online', inquiry[8] == 'staff' ? 'info' : 'ok'),
           `${inquiry[1]}<br>${inquiry[2]}`,
           inquiry[3],
           inquiry[4],
           inquiry[5],
-          chip(inquiry[6], inquiry[6] == 'completed' ? 'ok' : 'info'),
-          cateringNext[inquiry[6]] ? `<button class="btn g" data-a="cateringInquiryStatus" data-v="${inquiry[0]}">${cateringNext[inquiry[6]] == 'contacted' ? 'Mark contacted' : 'Mark ' + cateringNext[inquiry[6]]}</button>${['pending', 'contacted', 'quoted'].includes(inquiry[6]) ? `<button class="btn g" data-a="declineCatering" data-v="${inquiry[0]}">Decline</button>` : ''}` : '—',
+          chip(inquiry[6], inquiry[6] == 'completed' ? 'ok' : inquiry[6] == 'declined' ? 'bad' : 'info'),
+          `<textarea id="cateringNotes${inquiry[0]}" maxlength="3000" rows="2" placeholder="Follow-up notes">${cateringNoteValue(inquiry[9])}</textarea>`,
+          `<select id="cateringStatus${inquiry[0]}">${L(cateringStatuses, (status) => `<option value="${status}" ${status == inquiry[6] ? 'selected' : ''}>${status[0].toUpperCase() + status.slice(1)}</option>`)}${inquiry[6] == 'completed' ? '<option value="completed" selected>Completed (legacy)</option>' : ''}</select><button class="btn g" data-a="saveCateringInquiry" data-v="${inquiry[0]}">Save</button>`,
         ]))
-      : '<p class="mut">No customer catering inquiries yet.</p>'}<p class="mut">Follow up to discuss availability and a quote. Inquiries do not confirm a booking or payment.</p><h3>Staff catering records</h3>${tbl(
-      ['Client', 'Event', 'Status'],
-      T.cater.map((c) => [c[0], c[1], chip(c[2], 'info')])
-    )}` +
-    `<div class="card row rise" style="flex-wrap:wrap"><input id="cc" placeholder="Client name"><input id="cd" placeholder="Event details"><button class="btn" data-a="addcater">Add inquiry</button></div>`,
+      : '<p class="mut">No catering inquiries yet.</p>'}<p class="mut">Online inquiries and staff-entered leads share this queue. Confirmed is a staff coordination status only; no booking or payment is created automatically.</p><h3>Add a staff inquiry</h3><div class="card col rise"><div class="row" style="flex-wrap:wrap"><input id="ccname" maxlength="120" placeholder="Contact name" required><input id="ccphone" maxlength="30" type="tel" placeholder="Phone number" required><input id="ccdate" type="date" min="${new Date().toISOString().slice(0, 10)}" required><input id="ccguests" type="number" min="1" max="10000" step="1" placeholder="Guest count" required></div><textarea id="ccrequirements" maxlength="3000" placeholder="Event requirements" required></textarea><textarea id="ccnotes" maxlength="3000" placeholder="Follow-up notes (optional)"></textarea><button class="btn" data-a="addcater">Add to inquiry queue</button></div>`,
   'owner.fb': () =>
     `<div class="grid stag">${L(S.fb, (f) => `<div class="card tint col"><div class="row sp"><b>${f[0]}</b><span class="gold">${L([1, 2, 3, 4, 5], (k) => ico('star', k <= f[1] ? 'fill' : ''))}</span></div><div class="mut">${f[2]}</div></div>`)}</div>`,
   'owner.log': () =>
@@ -229,16 +234,13 @@ const A = {
       toast(error.message);
     }
   },
-  cateringInquiryStatus: async (id) => {
-    const inquiry = T.cateringInquiries?.find((row) => row[0] == id);
-    const next = cateringNext[inquiry?.[6]];
-    if (!next) return toast('This catering inquiry is already closed');
-    await A.updateCateringInquiryStatus(id, next);
-  },
-  declineCatering: async (id) => A.updateCateringInquiryStatus(id, 'declined'),
-  updateCateringInquiryStatus: async (id, status) => {
+  saveCateringInquiry: async (id) => {
     try {
-      await API.action('catering-inquiry-status', { id: +id, status });
+      await API.action('catering-inquiry-update', {
+        id: +id,
+        status: $(`#cateringStatus${id}`).value,
+        followUpNotes: $(`#cateringNotes${id}`).value,
+      });
       await API.load();
       render();
       toast('Catering inquiry updated');
@@ -257,9 +259,17 @@ const A = {
   },
   addcater: async () => {
     try {
-      await API.action('catering-create', { client: $('#cc').value, details: $('#cd').value });
+      await API.action('catering-create', {
+        name: $('#ccname').value,
+        phone: $('#ccphone').value,
+        eventDate: $('#ccdate').value,
+        guestCount: $('#ccguests').value,
+        requirements: $('#ccrequirements').value,
+        followUpNotes: $('#ccnotes').value,
+      });
       await API.load();
       render();
+      toast('Catering inquiry added');
     } catch (error) {
       toast(error.message);
     }

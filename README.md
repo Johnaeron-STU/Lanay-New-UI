@@ -25,6 +25,8 @@ Lanay is a PHP/MySQL restaurant ordering and staff-station application. Serve it
 
 The initial schema migration is `database/schema.sql`; idempotent menu, category, table, zero-on-hand stock-item and settings seed data is in `database/seed.sql`. There are no sample recipes, orders, payments, customer feedback, calls, deliveries or catering records. `setup.php` records the baseline and applies ordered SQL files from `database/migrations/`, refreshes catalog defaults without overwriting existing rows, and creates the four staff accounts only when their email is not already present. Setup does not reset existing passwords, inventory quantities, or operational records. Back up the database before applying migrations to an existing installation.
 
+Existing installations apply `database/migrations/002_unified_catering_queue.sql` through `php setup.php`. This migration adds online/staff source tracking and follow-up notes, maps legacy `pending` inquiries to `new`, and keeps legacy `completed` inquiries available in the unified queue.
+
 ## Hostinger deployment
 
 These steps use the Hostinger hPanel values for your account; database hostnames, database names, usernames, available terminal access, and document roots vary by account and plan.
@@ -93,15 +95,15 @@ All responses are JSON. The browser uses the same-origin `api.php?action=...` en
 | `POST menu-update`, `menu-create`, `setting` | Kitchen/owner or owner | Menu and restaurant settings |
 | `POST payment`, `refund`, `void`, `shift-close` | Cashier (refund/void also owner) | Immutable payment records, discounts, change and shift reconciliation |
 | `POST stock-add`, `waste`, `recipe-set` | Owner or kitchen for waste | Stock movements, recipe deductions and low-stock data |
-| `POST staff-create`, `delivery-create`, `delivery-status`, `catering-create` | Owner | Restaurant operations |
+| `POST staff-create`, `delivery-create`, `delivery-status`, `catering-create`, `catering-inquiry-update` | Owner | Restaurant operations and unified catering inquiry management |
 | `POST customer-delivery`, `catering-inquiry` | Public customer forms | Submit a delivery request from the menu cart or a catering inquiry |
-| `POST delivery-request-status`, `catering-inquiry-status` | Owner | Review and advance customer-submitted requests |
+| `POST delivery-request-status` | Owner | Review and advance customer-submitted delivery requests |
 
 Order creation uses an idempotency key and a database transaction. Menu availability, table existence, valid station transitions, payment totals, stock recipes and cash tender are checked server-side. Recipe quantities are configured under Owner → Inventory. The initial seed has no on-hand inventory or recipe deductions; configure real stock, thresholds and ingredient quantities before relying on automatic deductions or low-stock alerts.
 
 Menu changes are validated before writes and commit atomically; duplicate item names within a category are rejected. Stock waste is recorded with its inventory movement in one transaction. Cashier shift summaries include only that cashier's cash sales and refunds since their previous close.
 
-Customers can request delivery using dishes already in their menu cart and provide a contact name, phone number and address. The request reserves no stock and does not calculate or charge a delivery fee; staff confirms availability, fee and payment arrangements. Catering inquiries collect contact details, event date, guest count and requirements for staff follow-up; they do not confirm a booking or payment. Submitted details are visible only in the Owner station, and public endpoints cannot update request status or access Owner tools.
+Customers can request delivery using dishes already in their menu cart and provide a contact name, phone number and address. The request reserves no stock and does not calculate or charge a delivery fee; staff confirms availability, fee and payment arrangements. Online catering inquiries and staff-entered leads appear together in Owner → Catering, with contact name/phone, event date, guest count, requirements, source, status, and editable follow-up notes. Statuses are New, Contacted, Quoted, Confirmed, and Declined; legacy Completed inquiries remain visible. Confirmed is staff-entered coordination only and does not trigger a booking or payment. Inquiry details are visible only in the Owner station, and public endpoints cannot update requests or access Owner tools.
 
 ## Tests and checks
 

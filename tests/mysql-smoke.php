@@ -28,6 +28,8 @@ try {
     }
 
     $migration = $db->query("SELECT 1 FROM schema_migrations WHERE migration_name = '000_initial_schema'")->fetchColumn();
+    $cateringMigration = $db->query("SELECT 1 FROM schema_migrations WHERE migration_name = '002_unified_catering_queue'")->fetchColumn();
+    $cateringColumns = $db->query('SHOW COLUMNS FROM catering_inquiries')->fetchAll(PDO::FETCH_COLUMN);
     $categories = (int)$db->query('SELECT COUNT(*) FROM categories')->fetchColumn();
     $menuItems = (int)$db->query('SELECT COUNT(*) FROM menu_items')->fetchColumn();
     $activeTables = (int)$db->query('SELECT COUNT(*) FROM dining_tables WHERE is_active = 1')->fetchColumn();
@@ -35,12 +37,14 @@ try {
     $passwordHashes = (int)$db->query('SELECT COUNT(*) FROM staff WHERE is_active = 1 AND (password_hash LIKE \'$2y$%\' OR password_hash LIKE \'$argon2%\')')->fetchColumn();
     $recipes = (int)$db->query('SELECT COUNT(*) FROM menu_stock')->fetchColumn();
 
-    if (!$migration || $categories < 1 || $menuItems < 1 || $activeTables < 1 || $staffAccounts < 1 || $staffAccounts !== $passwordHashes) {
-        throw new RuntimeException('Schema, catalog, active tables, or staff password hashes are incomplete.');
+    if (!$migration || !$cateringMigration || !in_array('source', $cateringColumns, true)
+        || !in_array('follow_up_notes', $cateringColumns, true) || $categories < 1 || $menuItems < 1
+        || $activeTables < 1 || $staffAccounts < 1 || $staffAccounts !== $passwordHashes) {
+        throw new RuntimeException('Schema/migrations, catalog, active tables, or staff password hashes are incomplete.');
     }
 
     fwrite(STDOUT, "MySQL staging smoke check passed.\n");
-    fwrite(STDOUT, "Migration baseline present; {$categories} categories, {$menuItems} menu items, {$activeTables} active tables, {$staffAccounts} hashed staff accounts, {$recipes} stock recipes.\n");
+    fwrite(STDOUT, "Migration baseline and unified catering queue present; {$categories} categories, {$menuItems} menu items, {$activeTables} active tables, {$staffAccounts} hashed staff accounts, {$recipes} stock recipes.\n");
 } catch (Throwable $error) {
     fwrite(STDERR, 'MySQL staging smoke check failed: ' . $error->getMessage() . PHP_EOL);
     exit(1);

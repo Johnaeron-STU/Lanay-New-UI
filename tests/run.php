@@ -223,7 +223,7 @@ try {
     $duplicateDelivery = $request('customer-delivery', $deliveryPayload, null, true);
     $check($deliveryRequest['_status'] === 201 && $duplicateDelivery['duplicate'] === true && $duplicateDelivery['id'] === $deliveryRequest['id'], 'public delivery requests persist with duplicate-submit protection');
     $unauthorizedDeliveryManagement = $request('delivery-request-status', ['id' => $deliveryRequest['id'], 'status' => 'confirmed'], null, true);
-    $unauthorizedCateringManagement = $request('catering-inquiry-status', ['id' => 1, 'status' => 'contacted'], null, true);
+    $unauthorizedCateringManagement = $request('catering-inquiry-update', ['id' => 1, 'status' => 'contacted'], null, true);
     $check($unauthorizedDeliveryManagement['_status'] === 401 && $unauthorizedCateringManagement['_status'] === 401, 'public forms cannot access owner request-management actions');
     $invalidCateringDate = $request('catering-inquiry', [
         'name' => 'Customer', 'phone' => '5551234567', 'eventDate' => 'not-a-date',
@@ -237,12 +237,17 @@ try {
     $check($invalidCateringGuests['_status'] === 400, 'catering inquiries reject invalid guest counts');
     $cateringPayload = [
         'name' => 'Catering Customer', 'phone' => '5551234567', 'eventDate' => date('Y-m-d', strtotime('+30 days')),
-        'guestCount' => 40, 'requirements' => 'Family event, please call in the afternoon.',
+        'guestCount' => 40, 'requirements' => '<script>alert(1)</script>',
         'requestKey' => 'catering-valid-inquiry',
     ];
     $cateringInquiry = $request('catering-inquiry', $cateringPayload, null, true);
     $duplicateCatering = $request('catering-inquiry', $cateringPayload, null, true);
-    $check($cateringInquiry['_status'] === 201 && $duplicateCatering['duplicate'] === true, 'public catering inquiries persist with duplicate-submit protection');
+    $check($cateringInquiry['_status'] === 201 && $duplicateCatering['duplicate'] === true
+        && $db->query("SELECT source FROM catering_inquiries WHERE id = " . (int)$cateringInquiry['id'])->fetchColumn() === 'online',
+        'public catering inquiries persist in the unified queue with online source and duplicate-submit protection');
+    $customerCateringBootstrap = $request('bootstrap', null, null, true);
+    $check(strpos(json_encode($customerCateringBootstrap), 'cateringInquiries') === false,
+        'public bootstrap does not expose customer catering inquiries');
     $publicStaffAction = $request('staff-create', [
         'name' => 'Injected Owner', 'email' => 'unexpected@example.test',
         'password' => 'NotARealPassword-123', 'role' => 'owner',
@@ -403,6 +408,8 @@ try {
     $check($ownerBootstrap['_status'] === 200 && count($ownerBootstrap['T']['staff']) === 4
         && count($ownerBootstrap['T']['deliveryRequests']) === 1 && count($ownerBootstrap['T']['cateringInquiries']) === 1,
         'owner bootstrap includes management and customer-submitted requests');
+    $check(in_array('&lt;script&gt;alert(1)&lt;/script&gt;', array_column($ownerBootstrap['T']['cateringInquiries'], 5), true),
+        'customer catering text is escaped for the Owner UI');
     $check(count($ownerBootstrap['S']['fb']) === 1 && count($ownerBootstrap['T']['disc']) === 1
         && count($ownerBootstrap['T']['best']) > 0 && (float)$ownerBootstrap['T']['sales'] > 0,
         'owner reports include feedback, discounts, paid best sellers and sales totals');
@@ -469,12 +476,36 @@ try {
     $invalidDeliveryTransition = $request('delivery-status', ['id' => $createdDelivery['id'], 'status' => 'delivered'], $owner);
     $deliveryReady = $request('delivery-status', ['id' => $createdDelivery['id'], 'status' => 'ready'], $owner);
     $deliveryDone = $request('delivery-status', ['id' => $createdDelivery['id'], 'status' => 'delivered'], $owner);
-    $createdCatering = $request('catering-create', ['client' => 'QA Client', 'details' => 'Created for integration testing'], $owner);
+    $createdCatering = $request('catering-create', [
+        'name' => 'Staff Catering Lead', 'phone' => '5557654321',
+        'eventDate' => date('Y-m-d', strtotime('+45 days')), 'guestCount' => 55,
+        'requirements' => 'Company lunch', 'followUpNotes' => 'Call after 3 PM',
+    ], $owner);
     $check($createdDelivery['_status'] === 201 && $invalidDeliveryTransition['_status'] === 409
         && $deliveryReady['_status'] === 200 && $deliveryDone['_status'] === 200 && $createdCatering['_status'] === 201
         && $db->query('SELECT name FROM deliveries WHERE id = ' . (int)$createdDelivery['id'])->fetchColumn() === 'QA Delivery'
-        && $db->query('SELECT client_name FROM catering WHERE id = ' . (int)$createdCatering['id'])->fetchColumn() === 'QA Client',
-        'owner delivery and catering management actions enforce valid delivery transitions');
+        && $db->query('SELECT customer_name FROM catering_inquiries WHERE id = ' . (int)$createdCatering['id'])->fetchColumn() === 'Staff Catering Lead'
+        && $db->query('SELECT source FROM catering_inquiries WHERE id = ' . (int)$createdCatering['id'])->fetchColumn() === 'staff',
+        'owner can create a staff lead in the unified catering queue');
+    $staffQueueBootstrap = $request('bootstrap', null, $owner);
+    $staffCateringRows = array_values(array_filter(
+        $staffQueueBootstrap['T']['cateringInquiries'],
+        static fn(array $inquiry): bool => $inquiry[0] === $createdCatering['id']
+    ));
+    $check(count($staffCateringRows) === 1 && $staffCateringRows[0][8] === 'staff'
+        && $staffCateringRows[0][9] === 'Call after 3 PM',
+        'staff-entered inquiries appear in the Owner queue with source and follow-up notes');
+    $invalidStaffCatering = $request('catering-create', [
+        'name' => 'Invalid Staff Lead', 'phone' => '123', 'eventDate' => 'invalid',
+        'guestCount' => 0, 'requirements' => 'Invalid',
+    ], $owner);
+    $longStaffNotes = $request('catering-create', [
+        'name' => 'Long Notes Lead', 'phone' => '5557654321',
+        'eventDate' => date('Y-m-d', strtotime('+45 days')), 'guestCount' => 12,
+        'requirements' => 'Valid inquiry', 'followUpNotes' => str_repeat('x', 3001),
+    ], $owner);
+    $check($invalidStaffCatering['_status'] === 400 && $longStaffNotes['_status'] === 400,
+        'manual catering inquiries validate shared fields and follow-up note length');
     $invalidSetting = $request('setting', ['key' => 'database_password', 'value' => '1'], $owner);
     $disableQr = $request('setting', ['key' => 'qr', 'value' => '0'], $owner);
     $qrSettings = $request('bootstrap', null, $owner);
@@ -488,17 +519,48 @@ try {
     $deliveryPreparing = $request('delivery-request-status', ['id' => $deliveryRequest['id'], 'status' => 'preparing'], $owner);
     $deliveryReadyRequest = $request('delivery-request-status', ['id' => $deliveryRequest['id'], 'status' => 'ready'], $owner);
     $deliveryCompleted = $request('delivery-request-status', ['id' => $deliveryRequest['id'], 'status' => 'completed'], $owner);
-    $cateringContacted = $request('catering-inquiry-status', ['id' => $cateringInquiry['id'], 'status' => 'contacted'], $owner);
-    $cateringQuoted = $request('catering-inquiry-status', ['id' => $cateringInquiry['id'], 'status' => 'quoted'], $owner);
-    $cateringConfirmed = $request('catering-inquiry-status', ['id' => $cateringInquiry['id'], 'status' => 'confirmed'], $owner);
-    $cateringCompleted = $request('catering-inquiry-status', ['id' => $cateringInquiry['id'], 'status' => 'completed'], $owner);
+    $cateringContacted = $request('catering-inquiry-update', [
+        'id' => $cateringInquiry['id'], 'status' => 'contacted', 'followUpNotes' => 'Called, awaiting response',
+    ], $owner);
+    $cateringQuoted = $request('catering-inquiry-update', [
+        'id' => $cateringInquiry['id'], 'status' => 'quoted', 'followUpNotes' => 'Quote discussed',
+    ], $owner);
+    $cateringConfirmed = $request('catering-inquiry-update', [
+        'id' => $cateringInquiry['id'], 'status' => 'confirmed', 'followUpNotes' => 'Confirmed by staff for coordination',
+    ], $owner);
+    $invalidCateringStatus = $request('catering-inquiry-update', [
+        'id' => $cateringInquiry['id'], 'status' => 'paid', 'followUpNotes' => 'Invalid',
+    ], $owner);
+    $tooLongCateringNotes = $request('catering-inquiry-update', [
+        'id' => $cateringInquiry['id'], 'status' => 'confirmed', 'followUpNotes' => str_repeat('x', 3001),
+    ], $owner);
+    $invalidCateringNotes = $request('catering-inquiry-update', [
+        'id' => $cateringInquiry['id'], 'status' => 'confirmed', 'followUpNotes' => ['not', 'text'],
+    ], $owner);
+    $cateringSaved = $db->prepare('SELECT status,follow_up_notes FROM catering_inquiries WHERE id = ?');
+    $cateringSaved->execute([$cateringInquiry['id']]);
+    $cateringSaved = $cateringSaved->fetch();
+    $cateringSavedStatus = $cateringSaved['status'];
+    $cateringSavedNotes = $cateringSaved['follow_up_notes'];
+    $cateringSaved = null;
+    $db->prepare("UPDATE catering_inquiries SET status = 'completed' WHERE id = ?")->execute([$createdCatering['id']]);
+    $legacyCompletedCatering = $request('catering-inquiry-update', [
+        'id' => $createdCatering['id'], 'status' => 'completed', 'followUpNotes' => 'Legacy completed can be updated with notes',
+    ], $owner);
+    $cateringCompletedNotes = $request('catering-inquiry-update', [
+        'id' => $createdCatering['id'], 'followUpNotes' => '',
+    ], $owner);
     $invalidDeliveryTransition = $request('delivery-request-status', ['id' => $deliveryRequest['id'], 'status' => 'completed'], $owner);
     $check($deliveryConfirmed['_status'] === 200 && $deliveryPreparing['_status'] === 200
         && $deliveryReadyRequest['_status'] === 200 && $deliveryCompleted['_status'] === 200
         && $cateringContacted['_status'] === 200 && $cateringQuoted['_status'] === 200
-        && $cateringConfirmed['_status'] === 200 && $cateringCompleted['_status'] === 200
+        && $cateringConfirmed['_status'] === 200 && $cateringSavedStatus === 'confirmed'
+        && $cateringSavedNotes === 'Confirmed by staff for coordination'
+        && $invalidCateringStatus['_status'] === 400 && $tooLongCateringNotes['_status'] === 400
+        && $invalidCateringNotes['_status'] === 400
+        && $legacyCompletedCatering['_status'] === 200 && $cateringCompletedNotes['_status'] === 200
         && $invalidDeliveryTransition['_status'] === 409,
-        'owner can update requests only through valid management transitions');
+        'owner can edit catering status and notes while unsupported status and oversized notes are rejected');
     $stockBeforeRestock = (float)$db->query("SELECT quantity FROM stock_items WHERE name = 'Salmon'")->fetchColumn();
     $restock = $request('stock-add', ['stock' => 'Salmon', 'amount' => 1], $owner);
     $stockAfterRestock = (float)$db->query("SELECT quantity FROM stock_items WHERE name = 'Salmon'")->fetchColumn();
