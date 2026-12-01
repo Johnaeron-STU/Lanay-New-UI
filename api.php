@@ -88,6 +88,69 @@ function valid_phone(mixed $value): string
     return $phone;
 }
 
+function request_messages(PDO $db, string $requestColumn, array $requestIds): array
+{
+    if (!in_array($requestColumn, ['delivery_request_id', 'catering_inquiry_id'], true) || !$requestIds) {
+        return [];
+    }
+    $placeholders = implode(',', array_fill(0, count($requestIds), '?'));
+    $stmt = $db->prepare(
+        'SELECT ' . $requestColumn . ' AS request_id, sender, message, created_at
+         FROM customer_request_messages WHERE ' . $requestColumn . ' IN (' . $placeholders . ') ORDER BY id'
+    );
+    $stmt->execute($requestIds);
+    $messages = [];
+    foreach ($stmt->fetchAll() as $row) {
+        $id = (int)$row['request_id'];
+        $messages[$id][] = [$row['sender'], $row['message'], $row['created_at']];
+    }
+    return $messages;
+}
+
+function customer_request_records(PDO $db, string $type, mixed $keys): array
+{
+    if (!in_array($type, ['delivery', 'catering'], true) || !is_array($keys) || count($keys) > 50) {
+        fail('Customer request lookup is invalid.');
+    }
+    foreach ($keys as $key) {
+        if (!is_string($key) || $key === '' || strlen($key) > 100) {
+            fail('Customer request lookup keys are invalid.');
+        }
+    }
+    $keys = array_values(array_unique($keys));
+    if (!$keys) {
+        return [];
+    }
+    $table = $type === 'delivery' ? 'customer_delivery_requests' : 'catering_inquiries';
+    $column = $type === 'delivery' ? 'delivery_request_id' : 'catering_inquiry_id';
+    $placeholders = implode(',', array_fill(0, count($keys), '?'));
+    $stmt = $db->prepare('SELECT * FROM ' . $table . ' WHERE request_key IN (' . $placeholders . ') ORDER BY id DESC');
+    $stmt->execute($keys);
+    $rows = $stmt->fetchAll();
+    $messages = request_messages($db, $column, array_map(static fn(array $row): int => (int)$row['id'], $rows));
+    return array_map(static function (array $row) use ($type, $messages): array {
+        $id = (int)$row['id'];
+        $request = [
+            'id' => $id,
+            'requestKey' => $row['request_key'],
+            'name' => $row['customer_name'],
+            'phone' => $row['phone'],
+            'status' => $row['status'],
+            'createdAt' => $row['created_at'],
+            'messages' => $messages[$id] ?? [],
+        ];
+        if ($type === 'delivery') {
+            $request['address'] = $row['address'];
+            $request['items'] = json_decode($row['items_json'], true) ?: [];
+        } else {
+            $request['eventDate'] = $row['event_date'];
+            $request['guestCount'] = (int)$row['guest_count'];
+            $request['requirements'] = $row['requirements'];
+        }
+        return $request;
+    }, $rows);
+}
+
 function html_safe_data(mixed $value): mixed
 {
     if (is_string($value)) {
@@ -185,8 +248,6 @@ function get_bootstrap(PDO $db, ?array $staff, int $tableId): array
     $staffRows = $isOwner
         ? $db->query('SELECT name, role FROM staff WHERE is_active = 1 ORDER BY id')->fetchAll()
         : [];
-    $deliveries = $db->query('SELECT id, name, details, status FROM deliveries ORDER BY id DESC')->fetchAll();
-    $catering = $db->query('SELECT client_name, event_details, status FROM catering ORDER BY id DESC')->fetchAll();
     $customerDeliveries = $isOwner ? $db->query(
         'SELECT id, customer_name, phone, address, items_json, status, created_at
          FROM customer_delivery_requests ORDER BY id DESC LIMIT 200'
@@ -195,6 +256,12 @@ function get_bootstrap(PDO $db, ?array $staff, int $tableId): array
         'SELECT id, customer_name, phone, event_date, guest_count, requirements, status, created_at
          FROM catering_inquiries ORDER BY id DESC LIMIT 200'
     )->fetchAll() : [];
+    $deliveryMessages = $isOwner
+        ? request_messages($db, 'delivery_request_id', array_map(static fn(array $row): int => (int)$row['id'], $customerDeliveries))
+        : [];
+    $cateringMessages = $isOwner
+        ? request_messages($db, 'catering_inquiry_id', array_map(static fn(array $row): int => (int)$row['id'], $cateringInquiries))
+        : [];
     $feedback = $db->query('SELECT customer_name, rating, comment FROM feedback ORDER BY id DESC')->fetchAll();
     $activity = $db->query(
         'SELECT COALESCE(s.name, \'System\') AS staff_name, a.action, a.created_at
@@ -255,15 +322,15 @@ function get_bootstrap(PDO $db, ?array $staff, int $tableId): array
             'shiftCash' => $shiftCash,
             'stock' => ($isOwner || $isKitchen) ? array_map(static fn(array $s): array => [$s['name'], $s['unit'], (float)$s['quantity'], (float)$s['minimum_quantity'], (int)$s['id']], $stocks) : [],
             'staff' => array_map(static fn(array $s): array => [$s['name'], ucfirst($s['role'])], $staffRows),
-            'deliv' => $isOwner ? array_map(static fn(array $d): array => [$d['name'], $d['details'], ucfirst($d['status']), (int)$d['id']], $deliveries) : [],
-            'cater' => $isOwner ? array_map(static fn(array $c): array => [$c['client_name'], $c['event_details'], ucfirst($c['status'])], $catering) : [],
             'deliveryRequests' => array_map(static fn(array $d): array => [
                 (int)$d['id'], $d['customer_name'], $d['phone'], $d['address'],
                 json_decode($d['items_json'], true) ?: [], $d['status'], $d['created_at'],
+                $deliveryMessages[(int)$d['id']] ?? [],
             ], $customerDeliveries),
             'cateringInquiries' => array_map(static fn(array $c): array => [
                 (int)$c['id'], $c['customer_name'], $c['phone'], $c['event_date'],
                 (int)$c['guest_count'], $c['requirements'], $c['status'], $c['created_at'],
+                $cateringMessages[(int)$c['id']] ?? [],
             ], $cateringInquiries),
             'waste' => array_map(static fn(array $w): array => [date('H:i', strtotime($w['created_at'])), $w['name'], $w['amount'], $w['reference']], $waste),
             'weekly' => $isOwner ? array_map(static fn(array $day): array => [$day['sale_date'], (float)$day['amount']], $weekly) : [],
@@ -465,7 +532,10 @@ function handle_request(PDO $db, string $method, string $action, array $data): v
         fail('Method not allowed.', 405);
     }
 
-    $publicActions = ['order', 'call', 'bill', 'feedback', 'customer-delivery', 'catering-inquiry'];
+    $publicActions = [
+        'order', 'call', 'bill', 'feedback', 'customer-delivery', 'catering-inquiry',
+        'customer-request-data', 'customer-request-reply',
+    ];
     if (!in_array($action, $publicActions, true)) {
         $staff = require_role('waiter', 'kitchen', 'cashier', 'owner');
         require_csrf();
@@ -619,6 +689,56 @@ function handle_request(PDO $db, string $method, string $action, array $data): v
             throw $error;
         }
         respond(['id' => (int)$db->lastInsertId(), 'duplicate' => false], 201);
+    }
+
+    if ($action === 'customer-request-data') {
+        respond([
+            'delivery' => customer_request_records($db, 'delivery', $data['deliveryKeys'] ?? []),
+            'catering' => customer_request_records($db, 'catering', $data['cateringKeys'] ?? []),
+        ]);
+    }
+
+    if ($action === 'customer-request-reply') {
+        $type = $data['type'] ?? '';
+        if (!in_array($type, ['delivery', 'catering'], true)) {
+            fail('Choose a valid customer request.');
+        }
+        $requestKey = valid_text($data['requestKey'] ?? null, 'Request key', 100);
+        $message = valid_text($data['message'] ?? null, 'Message', 2000);
+        $table = $type === 'delivery' ? 'customer_delivery_requests' : 'catering_inquiries';
+        $stmt = $db->prepare('SELECT id FROM ' . $table . ' WHERE request_key = ?');
+        $stmt->execute([$requestKey]);
+        $requestId = $stmt->fetchColumn();
+        if (!$requestId) {
+            fail('Customer request not found.', 404);
+        }
+        $column = $type === 'delivery' ? 'delivery_request_id' : 'catering_inquiry_id';
+        $db->prepare(
+            'INSERT INTO customer_request_messages (' . $column . ',sender,message) VALUES (?,?,?)'
+        )->execute([(int)$requestId, 'customer', $message]);
+        respond(['ok' => true], 201);
+    }
+
+    if ($action === 'customer-request-message') {
+        require_role('owner');
+        $type = $data['type'] ?? '';
+        $id = filter_var($data['id'] ?? null, FILTER_VALIDATE_INT);
+        if (!in_array($type, ['delivery', 'catering'], true) || !$id) {
+            fail('Choose a valid customer request.');
+        }
+        $table = $type === 'delivery' ? 'customer_delivery_requests' : 'catering_inquiries';
+        $column = $type === 'delivery' ? 'delivery_request_id' : 'catering_inquiry_id';
+        $exists = $db->prepare('SELECT 1 FROM ' . $table . ' WHERE id = ?');
+        $exists->execute([$id]);
+        if (!$exists->fetchColumn()) {
+            fail('Customer request not found.', 404);
+        }
+        $message = valid_text($data['message'] ?? null, 'Message', 2000);
+        $db->prepare(
+            'INSERT INTO customer_request_messages (' . $column . ',sender,message) VALUES (?,?,?)'
+        )->execute([(int)$id, 'owner', $message]);
+        record_activity($db, (int)$staff['id'], 'Replied to customer ' . $type . ' request #' . $id);
+        respond(['ok' => true], 201);
     }
 
     if ($action === 'delivery-request-status') {
@@ -1035,49 +1155,6 @@ function handle_request(PDO $db, string $method, string $action, array $data): v
         $stmt = $db->prepare('INSERT INTO staff (name,email,password_hash,role) VALUES (?,?,?,?)');
         $stmt->execute([$name, $email, password_hash($password, PASSWORD_DEFAULT), $role]);
         record_activity($db, (int)$staff['id'], 'Created staff account ' . $email);
-        respond(['id' => (int)$db->lastInsertId()], 201);
-    }
-
-    if ($action === 'delivery-status') {
-        require_role('owner');
-        $id = filter_var($data['id'] ?? null, FILTER_VALIDATE_INT);
-        $status = $data['status'] ?? '';
-        if (!$id || !in_array($status, ['preparing', 'ready', 'delivered', 'cancelled'], true)) {
-            fail('Delivery id or status is invalid.');
-        }
-        $current = $db->prepare('SELECT status FROM deliveries WHERE id = ?');
-        $current->execute([$id]);
-        $previous = $current->fetchColumn();
-        $next = ['preparing' => 'ready', 'ready' => 'delivered'];
-        if (!$previous || ($next[$previous] ?? null) !== $status) {
-            fail('That delivery state transition is not allowed.', 409);
-        }
-        $stmt = $db->prepare('UPDATE deliveries SET status = ? WHERE id = ?');
-        $stmt->execute([$status, $id]);
-        if (!$stmt->rowCount()) {
-            fail('Delivery not found or unchanged.', 404);
-        }
-        record_activity($db, (int)$staff['id'], 'Updated delivery #' . $id);
-        respond(['ok' => true]);
-    }
-
-    if ($action === 'delivery-create') {
-        require_role('owner');
-        $name = valid_text($data['name'] ?? null, 'Delivery name', 120);
-        $details = valid_text($data['details'] ?? null, 'Delivery details', 1000);
-        $stmt = $db->prepare('INSERT INTO deliveries (name,details) VALUES (?,?)');
-        $stmt->execute([$name, $details]);
-        record_activity($db, (int)$staff['id'], 'Created delivery ' . $name);
-        respond(['id' => (int)$db->lastInsertId()], 201);
-    }
-
-    if ($action === 'catering-create') {
-        require_role('owner');
-        $client = valid_text($data['client'] ?? null, 'Client name', 120);
-        $details = valid_text($data['details'] ?? null, 'Event details', 500);
-        $stmt = $db->prepare('INSERT INTO catering (client_name,event_details) VALUES (?,?)');
-        $stmt->execute([$client, $details]);
-        record_activity($db, (int)$staff['id'], 'Added catering inquiry for ' . $client);
         respond(['id' => (int)$db->lastInsertId()], 201);
     }
 

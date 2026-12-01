@@ -563,6 +563,34 @@
   border: 2px dashed #e6cfc4;
 }
 
+.cust .request-thread {
+  gap: 12px;
+}
+
+.cust .request-thread h3 {
+  font-size: 16px;
+}
+
+.cust .request-message {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #f3ead9;
+  overflow-wrap: anywhere;
+}
+
+.cust .request-message.from-customer {
+  background: var(--soft);
+}
+
+.cust .request-message b {
+  font-size: 12px;
+}
+
+.cust .request-message p {
+  margin-top: 4px;
+  white-space: pre-wrap;
+}
+
 /* Help tiles */
 .tiles {
   display: grid;

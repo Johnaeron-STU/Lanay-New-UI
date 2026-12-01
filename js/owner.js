@@ -1,6 +1,12 @@
 const ROLE = 'owner';
 const deliveryNext = { pending: 'confirmed', confirmed: 'preparing', preparing: 'ready', ready: 'completed' };
 const cateringNext = { pending: 'contacted', contacted: 'quoted', quoted: 'confirmed', confirmed: 'completed' };
+const requestMessages = (messages) =>
+  messages?.length
+    ? `<div class="col">${L(messages, ([sender, message, createdAt]) => `<div class="card tint"><b>${sender == 'owner' ? 'Restaurant' : 'Customer'} · ${createdAt}</b><p>${message}</p></div>`)}</div>`
+    : '<p class="mut">No messages yet. Send the customer an update or question here.</p>';
+const requestConversation = (type, id, messages) =>
+  `<div class="card col request-conversation" data-request="${type}:${id}"><h4>Conversation · #${id}</h4>${requestMessages(messages)}<textarea maxlength="2000" data-message placeholder="Ask a question or send an update"></textarea><button class="btn" data-a="replyCustomerRequest" data-v="${type}:${id}">Send message</button></div>`;
 const R = {
   owner: {
     n: 'Owner',
@@ -58,19 +64,10 @@ const V = {
           `${request[1]}<br>${request[2]}`,
           request[3],
           request[4].map((item) => `${item.quantity}× ${item.name}`).join('<br>'),
-          chip(request[5], request[5] == 'completed' ? 'ok' : 'warn'),
+          chip(request[5], request[5] == 'completed' ? 'ok' : request[5] == 'declined' ? 'bad' : 'warn'),
           deliveryNext[request[5]] ? `<button class="btn g" data-a="deliveryRequestStatus" data-v="${request[0]}">${deliveryNext[request[5]] == 'confirmed' ? 'Confirm' : 'Mark ' + deliveryNext[request[5]]}</button><button class="btn g" data-a="declineDelivery" data-v="${request[0]}">Decline</button>` : '—',
         ]))
-      : '<p class="mut">No customer delivery requests yet.</p>'}<p class="mut">Confirm delivery availability, fee and payment arrangements directly with the customer; no online payment is collected.</p><h3>Staff-created deliveries</h3>${tbl(
-      ['Order', 'Items', 'Status', ''],
-      T.deliv.map((d, i) => [
-        d[0],
-        d[1],
-        chip(d[2], d[2] == 'Delivered' ? 'ok' : 'warn'),
-        `<button class="btn g" data-a="dst" data-v="${d[3]}">Update status</button>`,
-      ])
-    )}` +
-    `<div class="card row rise" style="flex-wrap:wrap"><input id="dn" placeholder="Delivery / takeout name"><input id="dd" placeholder="Items and details"><button class="btn" data-a="adddelivery">Add delivery</button></div>`,
+      : '<p class="mut">No customer delivery requests yet.</p>'}<p class="mut">Update the request and message the customer here. Delivery fees and payment are arranged directly; no online payment is collected.</p>${L(T.deliveryRequests || [], (request) => requestConversation('delivery', request[0], request[7]))}`,
   'owner.cater': () =>
     `<h3>Customer catering inquiries</h3>${T.cateringInquiries?.length
       ? tbl(['Inquiry', 'Contact', 'Event date', 'Guests', 'Requirements', 'Status', 'Action'], T.cateringInquiries.map((inquiry) => [
@@ -79,14 +76,10 @@ const V = {
           inquiry[3],
           inquiry[4],
           inquiry[5],
-          chip(inquiry[6], inquiry[6] == 'completed' ? 'ok' : 'info'),
+          chip(inquiry[6], inquiry[6] == 'completed' ? 'ok' : inquiry[6] == 'declined' ? 'bad' : 'info'),
           cateringNext[inquiry[6]] ? `<button class="btn g" data-a="cateringInquiryStatus" data-v="${inquiry[0]}">${cateringNext[inquiry[6]] == 'contacted' ? 'Mark contacted' : 'Mark ' + cateringNext[inquiry[6]]}</button>${['pending', 'contacted', 'quoted'].includes(inquiry[6]) ? `<button class="btn g" data-a="declineCatering" data-v="${inquiry[0]}">Decline</button>` : ''}` : '—',
         ]))
-      : '<p class="mut">No customer catering inquiries yet.</p>'}<p class="mut">Follow up to discuss availability and a quote. Inquiries do not confirm a booking or payment.</p><h3>Staff catering records</h3>${tbl(
-      ['Client', 'Event', 'Status'],
-      T.cater.map((c) => [c[0], c[1], chip(c[2], 'info')])
-    )}` +
-    `<div class="card row rise" style="flex-wrap:wrap"><input id="cc" placeholder="Client name"><input id="cd" placeholder="Event details"><button class="btn" data-a="addcater">Add inquiry</button></div>`,
+      : '<p class="mut">No customer catering inquiries yet.</p>'}<p class="mut">Discuss availability, menu and quote with the customer here. An inquiry does not confirm a booking or payment.</p>${L(T.cateringInquiries || [], (inquiry) => requestConversation('catering', inquiry[0], inquiry[8]))}`,
   'owner.fb': () =>
     `<div class="grid stag">${L(S.fb, (f) => `<div class="card tint col"><div class="row sp"><b>${f[0]}</b><span class="gold">${L([1, 2, 3, 4, 5], (k) => ico('star', k <= f[1] ? 'fill' : ''))}</span></div><div class="mut">${f[2]}</div></div>`)}</div>`,
   'owner.log': () =>
@@ -200,18 +193,6 @@ const A = {
       toast(error.message);
     }
   },
-  dst: async (id) => {
-    const delivery = T.deliv.find((row) => row[3] == id);
-    const next = { Preparing: 'ready', Ready: 'delivered' }[delivery?.[2]];
-    if (!next) return toast('This delivery is already complete');
-    try {
-      await API.action('delivery-status', { id: +id, status: next });
-      await API.load();
-      render();
-    } catch (error) {
-      toast(error.message);
-    }
-  },
   deliveryRequestStatus: async (id) => {
     const request = T.deliveryRequests?.find((row) => row[0] == id);
     const next = deliveryNext[request?.[5]];
@@ -246,20 +227,16 @@ const A = {
       toast(error.message);
     }
   },
-  adddelivery: async () => {
+  replyCustomerRequest: async (request) => {
+    const [type, id] = request.split(':');
+    const panel = document.querySelector(`[data-request="${type}:${id}"]`);
+    const message = panel?.querySelector('[data-message]')?.value.trim();
+    if (!message) return toast('Write a message first');
     try {
-      await API.action('delivery-create', { name: $('#dn').value, details: $('#dd').value });
+      await API.action('customer-request-message', { type, id: +id, message });
       await API.load();
       render();
-    } catch (error) {
-      toast(error.message);
-    }
-  },
-  addcater: async () => {
-    try {
-      await API.action('catering-create', { client: $('#cc').value, details: $('#cd').value });
-      await API.load();
-      render();
+      toast('Message sent to customer');
     } catch (error) {
       toast(error.message);
     }

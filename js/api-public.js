@@ -4,7 +4,7 @@ const MENU = [];
 const TB = [];
 const SEATS = [];
 const S = { n: 0, bill: [], calls: [], set: { vat: 1, sound: 1, backup: 1, qr: 1 }, orders: [], fb: [] };
-const T = { sales: 0, cash: 0, waste: [], stock: [], staff: [], deliv: [], cater: [], log: [], disc: [] };
+const T = { sales: 0, cash: 0, waste: [], stock: [], staff: [], log: [], disc: [] };
 const APP_BASE = new URL('../', document.currentScript.src);
 const API_ENDPOINT = new URL('api.php', APP_BASE).href;
 const appUrl = (path) => new URL(path, APP_BASE).href;
@@ -21,7 +21,7 @@ const API = {
       options.body = JSON.stringify(data);
     }
     if (this.csrf && options.method !== 'GET') options.headers['X-CSRF-Token'] = this.csrf;
-    const publicParam = publicPage && ['order', 'call', 'bill', 'feedback'].includes(action) ? '&public=1' : '';
+    const publicParam = publicPage ? '&public=1' : '';
     const response = await fetch(API_ENDPOINT + '?action=' + encodeURIComponent(action) + publicParam, options);
     let result;
     try {

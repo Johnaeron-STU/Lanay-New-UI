@@ -281,12 +281,19 @@ button.card {
 }
 
 input,
-select {
+select,
+textarea {
   padding: 10px 12px;
   border: 1px solid var(--line);
   border-radius: 12px;
   background: #fff;
   width: 100%;
+}
+
+textarea {
+  min-height: 84px;
+  resize: vertical;
+  font: inherit;
 }
 
 .tint:nth-child(5n + 1) {

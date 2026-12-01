@@ -16,9 +16,28 @@ const TAB = [
   ['catering', 'Catering', 'party-popper'],
 ];
 const ST = { new: ['Sent', 'warn'], preparing: ['Preparing', 'info'], ready: ['Ready', 'ok'], served: ['Served', 'ok'] };
-let U = { tb: +new URLSearchParams(location.search).get('table') || 0, scr: 'menu', cart: [], cat: 'Must try', q: '', sl: 0, hold: 0, fn: '', ft: '', rate: 0, land: 0 };
+const REQUEST_STORAGE = { delivery: 'lanay.customer.delivery-requests', catering: 'lanay.customer.catering-requests' };
+const requestKeys = (type) => {
+  const raw = localStorage.getItem(REQUEST_STORAGE[type]);
+  if (!raw) return [];
+  try {
+    const keys = JSON.parse(raw);
+    return Array.isArray(keys) ? keys.filter((key) => typeof key === 'string').slice(-50) : [];
+  } catch (error) {
+    localStorage.removeItem(REQUEST_STORAGE[type]);
+    return [];
+  }
+};
+const rememberRequestKey = (type, key) => {
+  const keys = requestKeys(type).filter((savedKey) => savedKey !== key);
+  localStorage.setItem(REQUEST_STORAGE[type], JSON.stringify([...keys, key].slice(-50)));
+};
+let U = { tb: +new URLSearchParams(location.search).get('table') || 0, scr: 'menu', cart: [], cat: 'Must try', q: '', sl: 0, hold: 0, fn: '', ft: '', rate: 0, land: 0, orderType: '', deliveryRequests: [], cateringInquiries: [], showDeliveryForm: true, showCateringForm: true };
 if (!TB.includes(U.tb)) U.tb = 0;
-if (U.tb) U.land = 1;
+if (U.tb) {
+  U.land = 1;
+  U.orderType = 'dinein';
+}
 
 const CATI = {
   'Must try': 'flame',
@@ -71,6 +90,27 @@ const list = () => {
 
 const FEAT = ['Unlimited Maki, Ramen & Tempura', 'Torch Salmon Roll', 'Baked Sushi Regular', 'Tantanmen', 'Chef Special Bento', 'Beef Kare-Kare'];
 const LINE = { Unlimited: 'Eat all you want', Maki: 'Fresh rolled', Sushi: 'Oven baked', Ramen: 'Hot and slurpy', Bento: 'A whole meal in a box', Filipino: 'Home cooked favorite' };
+const REQUEST_STATUS = {
+  pending: ['Waiting for restaurant', 'warn'],
+  confirmed: ['Accepted', 'ok'],
+  contacted: ['Restaurant replied', 'info'],
+  quoted: ['Quote sent', 'info'],
+  preparing: ['Preparing', 'info'],
+  ready: ['Ready', 'ok'],
+  completed: ['Completed', 'ok'],
+  declined: ['Declined', 'bad'],
+};
+const customerRequestCard = (type, request) => {
+  const isDelivery = type === 'delivery';
+  const details = isDelivery
+    ? `<p><b>Address:</b> ${esc(request.address)}</p><p><b>Items:</b> ${esc(request.items.map((item) => `${item.quantity}× ${item.name}`).join(', '))}</p>`
+    : `<p><b>Event:</b> ${esc(request.eventDate)} · ${request.guestCount} guests</p><p><b>Requirements:</b> ${esc(request.requirements)}</p>`;
+  const messages = request.messages.length
+    ? L(request.messages, ([sender, message, createdAt]) => `<div class="request-message ${sender == 'customer' ? 'from-customer' : ''}"><b>${sender == 'owner' ? 'Restaurant' : 'You'} · ${esc(createdAt)}</b><p>${esc(message)}</p></div>`)
+    : '<p class="mut">No messages yet. Send the restaurant a message or reply to a question here.</p>';
+  const status = REQUEST_STATUS[request.status] || [request.status, 'warn'];
+  return `<div class="card col request-thread" data-request="${type}:${request.id}"><div class="row sp"><h3>${isDelivery ? 'Delivery request' : 'Catering inquiry'} #${request.id}</h3>${chip(status[0], status[1])}</div><p><b>${esc(request.name)}</b> · ${esc(request.phone)}</p>${details}<div class="col">${messages}</div><textarea maxlength="2000" data-message placeholder="Write a message to the restaurant"></textarea><button class="btn w" data-a="customerReply" data-v="${type}:${request.id}">Send message</button></div>`;
+};
 
 const slides = () => {
   const items = FEAT.map((n) => MENU.find((m) => m.n == n && m.on)).filter(Boolean);
@@ -94,12 +134,11 @@ const V = {
   order: () => {
     const os = mine(),
       k = ['new', 'preparing', 'ready', 'served'];
-    if (!U.cart.length && !os.length)
-      return `<div class="card rise" style="text-align:center;padding:48px"><div class="eic">${ico('shopping-basket')}</div><b>Nothing ordered yet</b><p class="mut">Pick your dishes from the menu.</p><button class="btn" data-a="go" data-v="menu">Open the menu</button></div>`;
     return (
+      `<div class="card col rise"><h3>How would you like to order?</h3><p class="mut">Choose dine in at your scanned table or request delivery to your address.</p><div class="tiles"><button class="tile ${U.orderType == 'dinein' ? 'done' : ''}" data-a="chooseOrderType" data-v="dinein"><span>${ico('utensils')}</span>Dine in<small>${U.tb ? `Table ${U.tb}` : 'Scan a table QR code to order dine in'}</small></button><button class="tile ${U.orderType == 'delivery' ? 'done' : ''}" data-a="chooseOrderType" data-v="delivery"><span>${ico('bike')}</span>Delivery<small>Send your cart and delivery address</small></button></div></div>` +
       (U.cart.length
-        ? `<div class="card col rise"><h3>Your new order</h3>${L(U.cart, ([i, q]) => `<div class="row sp"><span>${ico(M(i).e)} ${M(i).n}</span><div class="qty"><button data-a="sub" data-v="${i}">−</button><b>${q}</b><button class="p" data-a="add" data-v="${i}">+</button></div></div>`)}<div class="row sp"><b>Total</b><b class="big" style="font-size:22px">${P(sum(U.cart))}</b></div>${U.tb ? `<button class="btn w" data-a="place">${ico('chef-hat')} Send to the kitchen</button>` : ''}<button class="btn g w" data-a="go" data-v="delivery">Request delivery for this cart</button></div>`
-        : '') +
+        ? `<div class="card col rise"><h3>Your order</h3>${L(U.cart, ([i, q]) => `<div class="row sp"><span>${ico(M(i).e)} ${M(i).n}</span><div class="qty"><button data-a="sub" data-v="${i}">−</button><b>${q}</b><button class="p" data-a="add" data-v="${i}">+</button></div></div>`)}<div class="row sp"><b>Total</b><b class="big" style="font-size:22px">${P(sum(U.cart))}</b></div>${U.orderType == 'dinein' && U.tb ? `<button class="btn w" data-a="place">${ico('chef-hat')} Place dine-in order · Table ${U.tb}</button>` : U.orderType == 'delivery' ? `<button class="btn w" data-a="chooseOrderType" data-v="delivery">Continue to delivery details</button>` : `<p class="mut">Scan a table QR code to place a dine-in order, or choose delivery above.</p>`}</div>`
+        : !os.length ? `<div class="card rise" style="text-align:center;padding:32px"><div class="eic">${ico('shopping-basket')}</div><b>Nothing in your order yet</b><p class="mut">Pick dishes from the menu to get started.</p><button class="btn" data-a="go" data-v="menu">Open the menu</button></div>` : '') +
       L(os, (o) => `<div class="card tint col rise"><div class="row sp"><b>Order #${o.id}</b>${chip(ST[o.st][0], ST[o.st][1])}</div><div class="row">${L(['Sent', 'Preparing', 'Ready', 'Served'], (x, i) => `<div class="step ${i <= k.indexOf(o.st) ? 'on' : ''}"><i>${ico(STI[i])}</i>${x}</div>`)}</div><div class="mut">${o.it.map(([i, q]) => q + '× ' + M(i).n).join(', ')}</div><b>${P(sum(o.it))}</b></div>`) +
       (os.length ? `<div class="row sp rise order-total"><b>Table total</b><b class="big" style="font-size:22px">${P(os.reduce((a, o) => a + sum(o.it), 0))}</b></div>` : '') +
       (S.set.vat ? `<p class="mut">Prices include VAT.</p>` : '')
@@ -108,14 +147,20 @@ const V = {
   help: () =>
     `<div class="card col rise"><h3>Need something?</h3><div class="tiles"><button class="tile" data-a="call"><span>${ico('bell')}</span>Call a waiter</button>${S.bill.includes(U.tb) ? `<div class="tile done"><span>${ico('receipt')}</span>Bill requested<small>A waiter is coming</small></div>` : `<button class="tile" data-a="bill"><span>${ico('receipt')}</span>Ask for the bill</button>`}</div></div>` +
     `<div class="card col rise"><h3>How was it?</h3><div class="row gold" style="justify-content:center">${L([1, 2, 3, 4, 5], (k) => `<button class="star ${k <= U.rate ? 'on' : ''}" data-a="rate" data-v="${k}">${ico('star', k <= U.rate ? 'fill' : '')}</button>`)}</div><div class="rate-label">${['', 'Poor', 'Fair', 'Good', 'Great', 'Loved it!'][U.rate]}</div><input id="fn" data-in="fn" value="${esc(U.fn)}" placeholder="Your name (optional)"><input id="ft" data-in="ft" value="${esc(U.ft)}" placeholder="Tell us more (optional)"><button class="btn w" data-a="fb">Send feedback</button></div>`,
-  delivery: () => U.deliverySent
-    ? `<div class="card col rise"><h3>Delivery request sent</h3><p class="mut">The restaurant will confirm availability, delivery fee, and payment arrangements with you. No payment has been taken.</p><button class="btn g" data-a="newdelivery">Request another delivery</button></div>`
-    : `<div class="card col rise"><h3>Request delivery</h3><p class="mut">Choose dishes from the Menu and add them to your cart first. The restaurant will confirm availability, delivery fee, and payment arrangements. This request does not take payment.</p>${U.cart.length
-        ? `<div class="col">${L(U.cart, ([id, quantity]) => `<div class="row sp"><span>${quantity}× ${esc(M(id)?.n || 'Menu item')}</span><span>${P((M(id)?.p || 0) * quantity)}</span></div>`)}</div>`
-        : `<p class="mut">Your cart is empty.</p><button class="btn g" data-a="go" data-v="menu">Choose dishes</button>`}<label class="mut" for="deliveryName">Contact name</label><input id="deliveryName" maxlength="120" autocomplete="name" required data-in="deliveryName" value="${esc(U.deliveryName)}" placeholder="Your name"><label class="mut" for="deliveryPhone">Phone number</label><input id="deliveryPhone" maxlength="30" autocomplete="tel" inputmode="tel" required data-in="deliveryPhone" value="${esc(U.deliveryPhone)}" placeholder="Phone number"><label class="mut" for="deliveryAddress">Delivery address</label><textarea id="deliveryAddress" maxlength="500" autocomplete="street-address" required data-in="deliveryAddress" placeholder="Street, building, barangay, city">${esc(U.deliveryAddress)}</textarea><button class="btn w" data-a="submitDelivery" ${U.cart.length ? '' : 'disabled'}>Send delivery request</button></div>`,
-  catering: () => U.cateringSent
-    ? `<div class="card col rise"><h3>Catering inquiry sent</h3><p class="mut">The restaurant team will contact you to discuss your event. This is an inquiry only; no quote or payment has been made.</p><button class="btn g" data-a="newcatering">Send another inquiry</button></div>`
-    : `<div class="card col rise"><h3>Ask about catering</h3><p class="mut">Share your event details and the restaurant will follow up. Submitting this inquiry does not confirm pricing or availability.</p><label class="mut" for="cateringName">Contact name</label><input id="cateringName" maxlength="120" autocomplete="name" required data-in="cateringName" value="${esc(U.cateringName)}" placeholder="Your name"><label class="mut" for="cateringPhone">Phone number</label><input id="cateringPhone" maxlength="30" autocomplete="tel" inputmode="tel" required data-in="cateringPhone" value="${esc(U.cateringPhone)}" placeholder="Phone number"><label class="mut" for="eventDate">Event date</label><input id="eventDate" type="date" min="${new Date().toISOString().slice(0, 10)}" required data-in="eventDate" value="${esc(U.eventDate)}"><label class="mut" for="guestCount">Estimated guest count</label><input id="guestCount" type="number" min="1" max="10000" step="1" inputmode="numeric" required data-in="guestCount" value="${esc(U.guestCount)}" placeholder="Number of guests"><label class="mut" for="cateringRequirements">Event requirements</label><textarea id="cateringRequirements" maxlength="3000" required data-in="cateringRequirements" placeholder="Tell us about the event, preferred menu, location, and any dietary requirements">${esc(U.cateringRequirements)}</textarea><button class="btn w" data-a="submitCatering">Send catering inquiry</button></div>`,
+  delivery: () =>
+    `${U.deliveryRequests.length ? `<section class="col"><h3>Your delivery requests</h3>${L(U.deliveryRequests, (request) => customerRequestCard('delivery', request))}</section>` : ''}${
+      U.deliveryRequests.length && !U.showDeliveryForm
+        ? `<button class="btn g" data-a="newdelivery">Request another delivery</button>`
+        : `<div class="card col rise"><h3>Request delivery</h3><p class="mut">Choose dishes from the Menu and add them to your cart first. The restaurant will confirm availability, delivery fee, and payment arrangements. This request does not take payment.</p>${U.cart.length
+            ? `<div class="col">${L(U.cart, ([id, quantity]) => `<div class="row sp"><span>${quantity}× ${esc(M(id)?.n || 'Menu item')}</span><span>${P((M(id)?.p || 0) * quantity)}</span></div>`)}</div>`
+            : `<p class="mut">Your cart is empty.</p><button class="btn g" data-a="go" data-v="menu">Choose dishes</button>`}<label class="mut" for="deliveryName">Contact name</label><input id="deliveryName" maxlength="120" autocomplete="name" required data-in="deliveryName" value="${esc(U.deliveryName)}" placeholder="Your name"><label class="mut" for="deliveryPhone">Phone number</label><input id="deliveryPhone" maxlength="30" autocomplete="tel" inputmode="tel" required data-in="deliveryPhone" value="${esc(U.deliveryPhone)}" placeholder="Phone number"><label class="mut" for="deliveryAddress">Delivery address</label><textarea id="deliveryAddress" maxlength="500" autocomplete="street-address" required data-in="deliveryAddress" placeholder="Street, building, barangay, city">${esc(U.deliveryAddress)}</textarea><button class="btn w" data-a="submitDelivery" ${U.cart.length ? '' : 'disabled'}>Send delivery request</button></div>`
+    }`,
+  catering: () =>
+    `${U.cateringInquiries.length ? `<section class="col"><h3>Your catering inquiries</h3>${L(U.cateringInquiries, (request) => customerRequestCard('catering', request))}</section>` : ''}${
+      U.cateringInquiries.length && !U.showCateringForm
+        ? `<button class="btn g" data-a="newcatering">Ask about another event</button>`
+        : `<div class="card col rise"><h3>Ask about catering</h3><p class="mut">Share your event details and the restaurant will follow up. Submitting this inquiry does not confirm pricing or availability.</p><label class="mut" for="cateringName">Contact name</label><input id="cateringName" maxlength="120" autocomplete="name" required data-in="cateringName" value="${esc(U.cateringName)}" placeholder="Your name"><label class="mut" for="cateringPhone">Phone number</label><input id="cateringPhone" maxlength="30" autocomplete="tel" inputmode="tel" required data-in="cateringPhone" value="${esc(U.cateringPhone)}" placeholder="Phone number"><label class="mut" for="eventDate">Event date</label><input id="eventDate" type="date" min="${new Date().toISOString().slice(0, 10)}" required data-in="eventDate" value="${esc(U.eventDate)}"><label class="mut" for="guestCount">Estimated guest count</label><input id="guestCount" type="number" min="1" max="10000" step="1" inputmode="numeric" required data-in="guestCount" value="${esc(U.guestCount)}" placeholder="Number of guests"><label class="mut" for="cateringRequirements">Event requirements</label><textarea id="cateringRequirements" maxlength="3000" required data-in="cateringRequirements" placeholder="Tell us about the event, preferred menu, location, and any dietary requirements">${esc(U.cateringRequirements)}</textarea><button class="btn w" data-a="submitCatering">Send catering inquiry</button></div>`
+    }`,
 };
 
 const draw = (anim) => {
@@ -144,6 +189,14 @@ const toast = (t) => {
   document.body.append(d);
   setTimeout(() => d.remove(), 2300);
 };
+const refreshCustomerRequests = async () => {
+  const requests = await API.action('customer-request-data', {
+    deliveryKeys: requestKeys('delivery'),
+    cateringKeys: requestKeys('catering'),
+  });
+  U.deliveryRequests = requests.delivery || [];
+  U.cateringInquiries = requests.catering || [];
+};
 
 const A = {
   start: () => {
@@ -156,6 +209,17 @@ const A = {
     setTimeout(() => w.remove(), 1100);
   },
   go: (k) => ((U.scr = k), render(1)),
+  chooseOrderType: (type) => {
+    if (type === 'dinein') {
+      if (!U.tb) return toast('To dine in, scan the QR code at your table.');
+      U.orderType = 'dinein';
+      U.scr = 'order';
+      return render();
+    }
+    U.orderType = 'delivery';
+    U.scr = 'delivery';
+    render();
+  },
   cat: (c) => ((U.cat = c), (U.q = ''), render(), ($('.page').scrollTop = 0)),
   slide: (i) => {
     const s = $('.slides');
@@ -179,7 +243,7 @@ const A = {
     render();
   },
   place: async () => {
-    if (!U.tb) return toast('Choose delivery or catering for an online request');
+    if (!U.tb || U.orderType !== 'dinein') return toast('Choose dine in at your table or delivery.');
     if (U.cart.some(([i]) => !M(i).on)) return toast('A dish just sold out, please remove it');
     try {
       await API.action('order', {
@@ -240,16 +304,19 @@ const A = {
     if (U.deliveryPending) return;
     U.deliveryPending = true;
     try {
+      const requestKey = U.deliveryKey || (U.deliveryKey = API.idempotencyKey());
       await API.action('customer-delivery', {
         name: U.deliveryName || '',
         phone: U.deliveryPhone || '',
         address: U.deliveryAddress || '',
         items: U.cart.map(([id, quantity]) => ({ id, quantity })),
-        requestKey: U.deliveryKey || (U.deliveryKey = API.idempotencyKey()),
+        requestKey,
       });
+      rememberRequestKey('delivery', requestKey);
       U.cart = [];
       U.deliveryKey = '';
-      U.deliverySent = true;
+      U.showDeliveryForm = false;
+      await refreshCustomerRequests();
       toast('Delivery request sent');
       render();
     } catch (error) {
@@ -259,8 +326,7 @@ const A = {
     }
   },
   newdelivery: () => {
-    U.deliverySent = false;
-    U.deliveryName = U.deliveryPhone = U.deliveryAddress = '';
+    U.showDeliveryForm = true;
     U.deliveryKey = '';
     render();
   },
@@ -268,16 +334,19 @@ const A = {
     if (U.cateringPending) return;
     U.cateringPending = true;
     try {
+      const requestKey = U.cateringKey || (U.cateringKey = API.idempotencyKey());
       await API.action('catering-inquiry', {
         name: U.cateringName || '',
         phone: U.cateringPhone || '',
         eventDate: U.eventDate || '',
         guestCount: U.guestCount || '',
         requirements: U.cateringRequirements || '',
-        requestKey: U.cateringKey || (U.cateringKey = API.idempotencyKey()),
+        requestKey,
       });
+      rememberRequestKey('catering', requestKey);
       U.cateringKey = '';
-      U.cateringSent = true;
+      U.showCateringForm = false;
+      await refreshCustomerRequests();
       toast('Catering inquiry sent');
       render();
     } catch (error) {
@@ -287,10 +356,25 @@ const A = {
     }
   },
   newcatering: () => {
-    U.cateringSent = false;
+    U.showCateringForm = true;
     U.cateringName = U.cateringPhone = U.eventDate = U.guestCount = U.cateringRequirements = '';
     U.cateringKey = '';
     render();
+  },
+  customerReply: async (request) => {
+    const [type, id] = request.split(':');
+    const panel = document.querySelector(`[data-request="${type}:${id}"]`);
+    const record = (type === 'delivery' ? U.deliveryRequests : U.cateringInquiries).find((item) => item.id == id);
+    const message = panel?.querySelector('[data-message]')?.value.trim();
+    if (!record || !message) return toast('Write a message first');
+    try {
+      await API.action('customer-request-reply', { type, requestKey: record.requestKey, message });
+      await refreshCustomerRequests();
+      toast('Message sent to the restaurant');
+      render();
+    } catch (error) {
+      toast(error.message);
+    }
   },
 };
 document.addEventListener('click', (e) => {
@@ -330,11 +414,17 @@ setInterval(() => {
   if (!s || U.land || document.hidden || Date.now() < U.hold) return;
   s.scrollTo({ left: ((U.sl + 1) % s.children.length) * s.clientWidth, behavior: 'smooth' });
 }, 4500);
-API.initialize().then(() => render(1)).catch((error) => toast(error.message));
+API.initialize().then(async () => {
+  await refreshCustomerRequests();
+  U.showDeliveryForm = U.deliveryRequests.length === 0;
+  U.showCateringForm = U.cateringInquiries.length === 0;
+  render(1);
+}).catch((error) => toast(error.message));
 setInterval(async () => {
   if (document.hidden || /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
   try {
     await API.load();
+    await refreshCustomerRequests();
     draw();
   } catch (error) {
     toast(error.message);
