@@ -19,7 +19,8 @@ try {
         'schema_migrations', 'categories', 'menu_items', 'dining_tables', 'staff', 'orders',
         'order_items', 'stock_items', 'menu_stock', 'stock_movements', 'bill_requests',
         'table_calls', 'discounts', 'payments', 'shifts', 'feedback', 'deliveries',
-        'catering', 'customer_delivery_requests', 'catering_inquiries', 'catering_inquiry_items', 'activity_log', 'settings',
+        'catering', 'customer_delivery_requests', 'catering_inquiries', 'catering_inquiry_items',
+        'customer_request_messages', 'activity_log', 'settings',
     ];
     $tables = $db->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);
     $missing = array_values(array_diff($requiredTables, $tables));
@@ -30,6 +31,7 @@ try {
     $migration = $db->query("SELECT 1 FROM schema_migrations WHERE migration_name = '000_initial_schema'")->fetchColumn();
     $cateringMigration = $db->query("SELECT 1 FROM schema_migrations WHERE migration_name = '002_unified_catering_queue'")->fetchColumn();
     $customerWorkflowMigration = $db->query("SELECT 1 FROM schema_migrations WHERE migration_name = '003_catering_menu_items_delivery_status'")->fetchColumn();
+    $conversationMigration = $db->query("SELECT 1 FROM schema_migrations WHERE migration_name = '004_customer_request_conversations'")->fetchColumn();
     $cateringColumns = $db->query('SHOW COLUMNS FROM catering_inquiries')->fetchAll(PDO::FETCH_COLUMN);
     $deliveryStatus = $db->query("SHOW COLUMNS FROM customer_delivery_requests LIKE 'status'")->fetch();
     $categories = (int)$db->query('SELECT COUNT(*) FROM categories')->fetchColumn();
@@ -39,7 +41,8 @@ try {
     $passwordHashes = (int)$db->query('SELECT COUNT(*) FROM staff WHERE is_active = 1 AND (password_hash LIKE \'$2y$%\' OR password_hash LIKE \'$argon2%\')')->fetchColumn();
     $recipes = (int)$db->query('SELECT COUNT(*) FROM menu_stock')->fetchColumn();
 
-    if (!$migration || !$cateringMigration || !$customerWorkflowMigration || !in_array('source', $cateringColumns, true)
+    if (!$migration || !$cateringMigration || !$customerWorkflowMigration || !$conversationMigration
+        || !in_array('source', $cateringColumns, true)
         || !in_array('follow_up_notes', $cateringColumns, true) || $categories < 1 || $menuItems < 1
         || !is_array($deliveryStatus) || strpos($deliveryStatus['Type'], "'out_for_delivery'") === false
         || strpos($deliveryStatus['Type'], "'delivered'") === false
