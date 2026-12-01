@@ -4,7 +4,6 @@ const R = {
     n: 'Waiter',
     d: 'Tables and orders',
     e: 'concierge-bell',
-    pin: '1111',
     nav: [
       ['tables', 'Tables', 'layout-grid'],
       ['order', 'Take order', 'clipboard-pen'],
@@ -48,10 +47,15 @@ const V = {
 };
 const A = {
   ...A_COMMON,
-  clr: () => {
-    S.calls = [];
-    shut();
-    render();
+  clr: async () => {
+    try {
+      await API.action('close-calls');
+      await API.load();
+      shut();
+      render();
+    } catch (error) {
+      toast(error.message);
+    }
   },
   cat: (v) => {
     U.cat = v;
@@ -61,24 +65,35 @@ const A = {
     const it = cur().it,
       x = it.find((x) => x[0] == id);
     x ? x[1]++ : it.push([+id, 1]);
+    delete cur().idempotencyKey;
     render();
   },
   sub: (id) => {
     const c = cur(),
       x = c.it.find((x) => x[0] == id);
     if (x && --x[1] < 1) c.it = c.it.filter((y) => y != x);
+    delete c.idempotencyKey;
     render();
   },
-  place: () => {
+  place: async () => {
     const c = cur();
     if (!c.tb) return toast('Choose a table first');
     if (!c.it.length) return toast('Add a dish first');
-    S.orders.push({ id: ++S.n, tb: c.tb, it: c.it.map((x) => [...x]), st: 'new', t: Date.now() });
-    lg(`Order #${S.n} for table ${c.tb}`);
-    c.it = [];
-    if (me == 'waiter') c.tb = 0;
-    toast('Order sent to the kitchen');
-    render();
+    try {
+      await API.action('order', {
+        table: c.tb,
+        items: c.it.map(([id, quantity]) => ({ id, quantity })),
+        idempotencyKey: c.idempotencyKey || (c.idempotencyKey = API.idempotencyKey()),
+      });
+      c.it = [];
+      delete c.idempotencyKey;
+      if (me == 'waiter') c.tb = 0;
+      await API.load();
+      toast('Order sent to the kitchen');
+      render();
+    } catch (error) {
+      toast(error.message);
+    }
   },
   tbl: (n) => {
     n = +n;
@@ -93,21 +108,28 @@ const A = {
       `<h2>Table ${n}</h2><p class="mut">${o.map(lines).join('; ')}</p><div class="row sp" style="margin:14px 0"><b>Total</b><b>${P(t)}</b></div><div class="col"><label class="mut">Split the bill evenly between</label><div class="row"><input type="number" min="1" value="2" oninput="$('#spa').textContent=P(${t}/Math.max(1,this.value))"><b id="spa" style="white-space:nowrap">${P(t / 2)}</b></div><label class="mut">Move this table to</label>${fr.length ? `<div class="row"><select id="mv">${L(fr, (k) => `<option>${k}</option>`)}</select><button class="btn" data-a="move" data-v="${n}">Move order</button></div>` : '<p class="mut">No free tables.</p>'}</div>`
     );
   },
-  move: (n) => {
+  move: async (n) => {
     const to = +$('#mv').value;
-    S.orders.forEach((o) => o.tb == n && o.st != 'paid' && (o.tb = to));
-    S.bill = S.bill.map((t) => (t == n ? to : t));
-    lg(`Moved table ${n} to ${to}`);
-    shut();
-    render();
-    toast('Moved to table ' + to);
+    try {
+      await API.action('move', { from: +n, to });
+      await API.load();
+      shut();
+      render();
+      toast('Moved to table ' + to);
+    } catch (error) {
+      toast(error.message);
+    }
   },
-  st: (v) => {
+  st: async (v) => {
     const [i, s] = v.split(':');
-    S.orders.find((o) => o.id == i).st = s;
-    lg(`Order #${i} is ${s}`);
-    render();
-    toast(`Order #${i} is ${s}`);
+    try {
+      await API.action('status', { orderId: +i, status: s });
+      await API.load();
+      render();
+      toast(`Order #${i} is ${s}`);
+    } catch (error) {
+      toast(error.message);
+    }
   },
 };
 boot();

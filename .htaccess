@@ -1,0 +1,19 @@
+Options -Indexes
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteRule ^(?:database|tests|tools|\.git|\.github|node_modules)(?:/|$) - [F,L,NC]
+</IfModule>
+
+<IfModule mod_authz_core.c>
+  <FilesMatch "^(?:\.env(?:\..*)?|config\.php|setup\.php|.*\.(?:sql|sqlite|log))$">
+    Require all denied
+  </FilesMatch>
+</IfModule>
+
+<IfModule !mod_authz_core.c>
+  <FilesMatch "^(?:\.env(?:\..*)?|config\.php|setup\.php|.*\.(?:sql|sqlite|log))$">
+    Order allow,deny
+    Deny from all
+  </FilesMatch>
+</IfModule>
